@@ -38,3 +38,32 @@ func TestDifferentLevelsGoToDifferentWriters(t *testing.T) {
 	assert.Equal(t, "level=warning msg=\"send to a\"\n", a.String())
 	assert.Equal(t, "level=info msg=\"send to b\"\n", b.String())
 }
+
+type shortWriter struct {
+	err error
+}
+
+func (w shortWriter) Write(p []byte) (int, error) {
+	return len(p) - 1, w.err
+}
+
+// TestHookReportsShortWrite verifies that short writes without an error
+// are reported as [io.ErrShortWrite], and that underlying writer errors
+// are preserved.
+//
+// Regression test for https://github.com/sirupsen/logrus/issues/1595.
+func TestHookReportsShortWrite(t *testing.T) {
+	log := logrus.New()
+
+	t.Run("without error", func(t *testing.T) {
+		hook := &writer.Hook{Writer: shortWriter{}}
+		err := hook.Fire(log.WithField("key", "value"))
+		assert.ErrorIs(t, err, io.ErrShortWrite)
+	})
+
+	t.Run("with error", func(t *testing.T) {
+		hook := &writer.Hook{Writer: shortWriter{err: io.ErrClosedPipe}}
+		err := hook.Fire(log.WithField("key", "value"))
+		assert.ErrorIs(t, err, io.ErrClosedPipe)
+	})
+}
