@@ -237,9 +237,28 @@ func TestJSONFormatterFieldClashes(t *testing.T) {
 				"time": "user time",
 			},
 			want: map[string]any{
-				"msg":         "oh hai",
-				"level":       "info",
-				"fields.time": "user time",
+				"msg":   "oh hai",
+				"level": "info",
+				"time":  "user time",
+			},
+		},
+		{
+			doc: "remapped timestamp disabled",
+			formatter: logrus.JSONFormatter{
+				DisableTimestamp: true,
+				FieldMap: logrus.FieldMap{
+					logrus.FieldKeyTime: "@timestamp",
+				},
+			},
+			fields: logrus.Fields{
+				"time":       "time",
+				"@timestamp": "user time",
+			},
+			want: map[string]any{
+				"msg":        "oh hai",
+				"level":      "info",
+				"time":       "time",
+				"@timestamp": "user time",
 			},
 		},
 	}
