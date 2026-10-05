@@ -361,6 +361,7 @@ func TestNewlineBehavior(t *testing.T) {
 			b, err := tf.Format(e)
 			require.NoError(t, err)
 			assert.Contains(t, string(b), tc.want)
+			assert.Equal(t, tc.message, e.Message, "formatting must not modify the entry")
 		})
 	}
 }
