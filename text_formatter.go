@@ -146,13 +146,18 @@ func (f *TextFormatter) isColored(isTerminal bool) bool {
 
 // Format renders a single log entry
 func (f *TextFormatter) Format(entry *Entry) ([]byte, error) {
-	data := make(Fields, len(entry.Data))
-	maps.Copy(data, entry.Data)
 	isColored := f.isColored(f.isTerminal(entry))
 
 	caller := entry.Caller
 	hasCaller := caller != nil
-	prefixFieldClashes(data, f.FieldMap, hasCaller, f.DisableTimestamp)
+	// The formatter does not change data, so copy it only when a key
+	// must be renamed.
+	data := entry.Data
+	if i, v := firstFieldClash(data, f.FieldMap, hasCaller, f.DisableTimestamp); i >= 0 {
+		data = make(Fields, len(entry.Data))
+		maps.Copy(data, entry.Data)
+		prefixFieldClashesFrom(data, f.FieldMap, hasCaller, f.DisableTimestamp, i, v)
+	}
 
 	// Use stack-backed storage for small entries to avoid a heap allocation.
 	var scratch [16]string
@@ -181,6 +186,71 @@ func (f *TextFormatter) Format(entry *Entry) ([]byte, error) {
 	}
 
 	return b.Bytes(), nil
+}
+
+// clashKeys are the default fields in the order that prefixFieldClashes
+// renames them. The first is skipped when timestamps are disabled,
+// and the last two clash only when the entry has a caller.
+var clashKeys = [...]fieldKey{
+	FieldKeyTime,
+	FieldKeyMsg,
+	FieldKeyLevel,
+	FieldKeyLogrusError,
+	FieldKeyFunc,
+	FieldKeyFile,
+}
+
+func clashKeysFor(reportCaller, disableTimestamp bool) []fieldKey {
+	keys := clashKeys[:]
+	if !reportCaller {
+		keys = keys[:4]
+	}
+	if disableTimestamp {
+		keys = keys[1:]
+	}
+	return keys
+}
+
+// firstFieldClash returns the index in the active clash keys of the
+// first reserved field that is also a key in data, and its value.
+// It returns -1 if no key clashes.
+func firstFieldClash(data Fields, fieldMap FieldMap, reportCaller, disableTimestamp bool) (int, any) {
+	if len(data) == 0 {
+		return -1, nil
+	}
+	for i, k := range clashKeysFor(reportCaller, disableTimestamp) {
+		if v, ok := data[fieldMap.resolve(k)]; ok {
+			return i, v
+		}
+	}
+	return -1, nil
+}
+
+// prefixFieldClashesFrom renames conflicting fields starting at index i
+// in the active clash keys. v is the value of the first conflicting
+// field returned by firstFieldClash.
+func prefixFieldClashesFrom(data Fields, fieldMap FieldMap, reportCaller, disableTimestamp bool, i int, v any) {
+	prefix := func(key string, value any) {
+		// The caller may have supplied both "level" and "fields.level".
+		dest := key
+		for {
+			dest = "fields." + dest
+			if _, exists := data[dest]; !exists {
+				break
+			}
+		}
+		data[dest] = value
+		delete(data, key)
+	}
+
+	keys := clashKeysFor(reportCaller, disableTimestamp)
+	prefix(fieldMap.resolve(keys[i]), v)
+	for _, k := range keys[i+1:] {
+		key := fieldMap.resolve(k)
+		if v, ok := data[key]; ok {
+			prefix(key, v)
+		}
+	}
 }
 
 func (f *TextFormatter) printPlain(b *bytes.Buffer, entry *Entry, keys []string, data Fields) {
