@@ -323,6 +323,10 @@ func (entry *Entry) log(level Level, panicAfter bool, msg string) {
 	logger := newEntry.Logger
 	logger.mu.Lock()
 	reportCaller := logger.ReportCaller
+
+	// Snapshot whether output is discarded before firing hooks; we assume
+	// that hooks do not change the logger's output configuration.
+	discard := logger.Out == io.Discard
 	bufPool := newEntry.getBufferPool()
 	logger.mu.Unlock()
 
@@ -337,7 +341,9 @@ func (entry *Entry) log(level Level, panicAfter bool, msg string) {
 	hooks := logger.hooksForLevel(level)
 	newEntry.fireHooks(hooks)
 
-	newEntry.write(bufPool)
+	if !discard {
+		newEntry.write(bufPool)
+	}
 
 	// Panic here so the panic value contains the fully populated entry without
 	// requiring log to return it to the caller.
@@ -368,10 +374,6 @@ func (entry *Entry) write(bufPool BufferPool) {
 	// This avoids a deadlock when Format() triggers reentrant logging (e.g.,
 	// a field's MarshalJSON calls logrus). See #1448, #1440.
 	entry.Logger.mu.Lock()
-	if entry.Logger.Out == io.Discard {
-		entry.Logger.mu.Unlock()
-		return
-	}
 	formatter := entry.Logger.Formatter
 	entry.Logger.mu.Unlock()
 

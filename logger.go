@@ -450,7 +450,8 @@ func (logger *Logger) SetFormatter(formatter Formatter) {
 // SetOutput sets the logger output.
 //
 // If output is [io.Discard], log entries are not formatted for output,
-// but registered hooks are still invoked.
+// but registered hooks are still invoked. The decision to skip output
+// formatting is made before invoking hooks.
 func (logger *Logger) SetOutput(output io.Writer) {
 	logger.mu.Lock()
 	defer logger.mu.Unlock()
