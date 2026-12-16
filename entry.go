@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"reflect"
@@ -376,6 +377,10 @@ func (entry *Entry) write() {
 	// This avoids a deadlock when Format() triggers reentrant logging (e.g.,
 	// a field's MarshalJSON calls logrus). See #1448, #1440.
 	entry.Logger.mu.Lock()
+	if entry.Logger.Out == io.Discard {
+		entry.Logger.mu.Unlock()
+		return
+	}
 	formatter := entry.Logger.Formatter
 	entry.Logger.mu.Unlock()
 

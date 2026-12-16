@@ -2,7 +2,6 @@ package logrus_test
 
 import (
 	"bytes"
-	"io"
 	"testing"
 
 	"github.com/sirupsen/logrus"
@@ -50,7 +49,7 @@ func (p *testBufferPool) Put(buf *bytes.Buffer) {
 
 func TestLogger_SetBufferPool(t *testing.T) {
 	l := logrus.New()
-	l.SetOutput(io.Discard)
+	l.SetOutput(&bytes.Buffer{}) // Don't use io.Discard; test relies on the formatter being invoked.
 
 	pool := new(testBufferPool)
 	l.SetBufferPool(pool)
