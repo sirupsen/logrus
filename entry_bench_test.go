@@ -9,6 +9,11 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
+// discardWriter discards output without bypassing log entry formatting.
+type discardWriter struct {
+	io.Writer
+}
+
 // BenchmarkEntry_NewEntry measures the cost of creating entries that are not
 // subsequently logged.
 func BenchmarkEntry_NewEntry(b *testing.B) {
@@ -253,7 +258,7 @@ func benchmarkEntryInfo(b *testing.B, reportCaller bool) {
 	logger.SetFormatter(&logrus.JSONFormatter{})
 	logger.SetReportCaller(reportCaller)
 	logger.SetLevel(logrus.InfoLevel) // ensure Info is enabled
-	logger.SetOutput(io.Discard)
+	logger.SetOutput(discardWriter{io.Discard})
 
 	entry := logrus.NewEntry(logger)
 
@@ -294,7 +299,7 @@ func benchmarkEntryReportCallerDepth4(b *testing.B, reportCaller bool) {
 	logger.SetFormatter(&logrus.JSONFormatter{})
 	logger.SetReportCaller(reportCaller)
 	logger.SetLevel(logrus.InfoLevel)
-	logger.SetOutput(io.Discard)
+	logger.SetOutput(discardWriter{io.Discard})
 
 	entry := logrus.NewEntry(logger)
 
@@ -314,4 +319,65 @@ func BenchmarkEntry_ReportCaller_NoCaller_Depth4(b *testing.B) {
 
 func BenchmarkEntry_ReportCaller_WithCaller_Depth4(b *testing.B) {
 	benchmarkEntryReportCallerDepth4(b, true)
+}
+
+// BenchmarkEntry_DiscardOutput measures logging overhead when output
+// is discarded, with and without hooks and output formatting.
+func BenchmarkEntry_DiscardOutput(b *testing.B) {
+	for _, tc := range []struct {
+		name      string
+		formatter logrus.Formatter
+	}{
+		{
+			name:      "text",
+			formatter: &logrus.TextFormatter{},
+		},
+		{
+			name:      "json",
+			formatter: &logrus.JSONFormatter{},
+		},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			for _, out := range []struct {
+				name   string
+				writer io.Writer
+			}{
+				{
+					name:   "formatted",
+					writer: discardWriter{io.Discard},
+				},
+				{
+					name:   "discard",
+					writer: io.Discard,
+				},
+			} {
+				b.Run(out.name, func(b *testing.B) {
+					for _, hooks := range []bool{false, true} {
+						name := "no_hooks"
+						if hooks {
+							name = "hooks"
+						}
+
+						b.Run(name, func(b *testing.B) {
+							logger := logrus.New()
+							logger.SetFormatter(tc.formatter)
+							logger.SetOutput(out.writer)
+							if hooks {
+								logger.AddHook(noopHook{})
+							}
+
+							entry := logger.WithFields(smallFields)
+
+							b.ReportAllocs()
+							b.ResetTimer()
+
+							for range b.N {
+								entry.Info("message")
+							}
+						})
+					}
+				})
+			}
+		})
+	}
 }
