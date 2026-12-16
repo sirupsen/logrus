@@ -705,12 +705,16 @@ func TestEntryDiscardOutput(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			output.Reset()
 			formatter.calls = 0
+			pool := new(testBufferPool)
+			logger.SetBufferPool(pool)
 
 			logger.SetOutput(tc.out)
 			logger.Info("message")
 
 			assert.Equal(t, tc.wantCalls, formatter.calls)
 			assert.Equal(t, tc.wantOut, output.String())
+			assert.Equal(t, tc.wantCalls, pool.get)
+			assert.Len(t, pool.buffers, tc.wantCalls)
 		})
 	}
 }
