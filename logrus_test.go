@@ -377,7 +377,7 @@ func TestGetSetLevelRace(t *testing.T) {
 
 func TestLoggingRace(t *testing.T) {
 	logger := New()
-	logger.SetOutput(io.Discard)
+	logger.SetOutput(discardWriter{io.Discard})
 
 	var wg sync.WaitGroup
 	wg.Add(100)
@@ -417,7 +417,7 @@ func TestReplaceHooks(t *testing.T) {
 func TestSetReportCallerRace(t *testing.T) {
 	skipIfCallerUnsupported(t)
 	l := New()
-	l.Out = io.Discard
+	l.SetOutput(discardWriter{io.Discard})
 	l.SetReportCaller(true)
 
 	var wg sync.WaitGroup
