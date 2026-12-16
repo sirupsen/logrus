@@ -25,12 +25,15 @@ type Logger struct {
 	// service, log to StatsD or dump the core on fatal errors.
 	Hooks LevelHooks
 
-	// All log entries pass through the formatter before logged to Out. The
-	// included formatters are `TextFormatter` and `JSONFormatter` for which
-	// TextFormatter is the default. In development (when a TTY is attached) it
-	// logs with colors, but to a file it wouldn't. You can easily implement your
-	// own that implements the `Formatter` interface, see the `README` or included
-	// formatters for examples.
+	// All log entries pass through the formatter before being written to Out,
+	// unless Out is [io.Discard], in which case formatting is skipped.
+	//
+	// The included formatters are [TextFormatter] and [JSONFormatter].
+	// TextFormatter is the default and uses colors when logging to a
+	// terminal, but not when logging to a file.
+	//
+	// Custom formatters can be provided by implementing the [Formatter]
+	// interface. See the README and the included formatters for examples.
 	Formatter Formatter
 
 	// Flag for whether to log caller info (off by default)
@@ -445,6 +448,10 @@ func (logger *Logger) SetFormatter(formatter Formatter) {
 }
 
 // SetOutput sets the logger output.
+//
+// If output is [io.Discard], log entries are not formatted for output,
+// but registered hooks are still invoked. The decision to skip output
+// formatting is made before invoking hooks.
 func (logger *Logger) SetOutput(output io.Writer) {
 	logger.mu.Lock()
 	defer logger.mu.Unlock()

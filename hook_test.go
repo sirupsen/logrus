@@ -1,6 +1,7 @@
 package logrus_test
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"maps"
@@ -131,7 +132,7 @@ func TestHookEntryIsPristine(t *testing.T) {
 	formatter := &RecordingFormatter{}
 	hook := &SingleLevelModifyHook{}
 	l := New()
-	l.SetOutput(io.Discard)
+	l.SetOutput(&bytes.Buffer{}) // Don't use io.Discard; test relies on the formatter being invoked.
 	l.SetFormatter(formatter)
 	l.AddHook(hook)
 

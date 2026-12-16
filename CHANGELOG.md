@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+Changed:
+
+  * Skip output formatting and buffer acquisition when the logger's output is
+    `io.Discard`, reducing logging overhead and allocations. Registered hooks
+    are still invoked, but formatters are no longer called automatically.
+
 ## 1.10.2
 
 Changed:

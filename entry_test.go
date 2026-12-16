@@ -32,6 +32,13 @@ type nopFormatter struct{}
 
 func (nopFormatter) Format(*logrus.Entry) ([]byte, error) { return nil, nil }
 
+type countingFormatter struct{ calls int }
+
+func (f *countingFormatter) Format(*logrus.Entry) ([]byte, error) {
+	f.calls++
+	return []byte("formatted\n"), nil
+}
+
 type funcError func()
 
 func (funcError) Error() string { return "boom" }
@@ -653,4 +660,75 @@ func TestEntryDataIsMutable(t *testing.T) {
 		"two":   2,
 		"three": 3,
 	}, hook.Entries[1].Data)
+}
+
+// TestEntryDiscardOutput verifies that formatting is skipped when output
+// is discarded and resumes when switching back to a regular writer.
+func TestEntryDiscardOutput(t *testing.T) {
+	logger := logrus.New()
+	formatter := &countingFormatter{}
+	logger.SetFormatter(formatter)
+
+	var output bytes.Buffer
+
+	for _, tc := range []struct {
+		name      string
+		out       io.Writer
+		wantCalls int
+		wantOut   string
+	}{
+		{
+			name:      "discard",
+			out:       io.Discard,
+			wantCalls: 0,
+		},
+		{
+			name:      "restore output",
+			out:       &output,
+			wantCalls: 1,
+			wantOut:   "formatted\n",
+		},
+		{
+			name:      "discard again",
+			out:       io.Discard,
+			wantCalls: 0,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			output.Reset()
+			formatter.calls = 0
+
+			logger.SetOutput(tc.out)
+			logger.Info("message")
+
+			assert.Equal(t, tc.wantCalls, formatter.calls)
+			assert.Equal(t, tc.wantOut, output.String())
+		})
+	}
+}
+
+// TestEntryDiscardOutputWithHook verifies that discarding output does not
+// prevent hook execution or explicit serialization of log entries.
+func TestEntryDiscardOutputWithHook(t *testing.T) {
+	logger := logrus.New()
+	logger.SetOutput(io.Discard)
+
+	formatter := &countingFormatter{}
+	logger.SetFormatter(formatter)
+
+	hook := test.NewLocal(logger)
+
+	logger.WithField("key", "value").Infof("message %d", 42)
+
+	entry := hook.LastEntry()
+	require.NotNil(t, entry)
+	assert.Equal(t, "message 42", entry.Message)
+	assert.Equal(t, "value", entry.Data["key"])
+	assert.Zero(t, formatter.calls)
+
+	// Explicit serialization must still invoke the formatter.
+	output, err := entry.Bytes()
+	require.NoError(t, err)
+	assert.Equal(t, "formatted\n", string(output))
+	assert.Equal(t, 1, formatter.calls)
 }
