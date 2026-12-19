@@ -39,6 +39,31 @@ func TestHandler_basic(t *testing.T) {
 	}
 }
 
+type addFieldHook struct{}
+
+func (addFieldHook) Levels() []logrus.Level { return []logrus.Level{logrus.InfoLevel} }
+
+func (addFieldHook) Fire(entry *logrus.Entry) error {
+	entry.Data["source"] = entry.Message
+	return nil
+}
+
+func TestHandler_hookCanAddFieldsWithoutAttrs(t *testing.T) {
+	logger := logrus.New()
+	logger.SetOutput(io.Discard)
+	logger.AddHook(addFieldHook{})
+	hook := test.NewLocal(logger)
+	s := slog.New(lslog.NewHandler(logger, nil))
+
+	s.Info("first")
+	s.Info("second")
+
+	entries := hook.AllEntries()
+	require.Len(t, entries, 2)
+	assert.Equal(t, "first", entries[0].Data["source"])
+	assert.Equal(t, "second", entries[1].Data["source"])
+}
+
 func TestHandler_levelMapping(t *testing.T) {
 	tests := []struct {
 		name      string
