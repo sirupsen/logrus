@@ -663,6 +663,37 @@ func TestTextEntryFieldValueError(t *testing.T) {
 		}
 	})
 
+	t.Run("colored bad value", func(t *testing.T) {
+		var buf bytes.Buffer
+		l := New()
+		l.SetOutput(&buf)
+		l.SetFormatter(&TextFormatter{DisableTimestamp: true, ForceColors: true})
+
+		l.WithField("fn", func() {}).Info("test")
+
+		assert.Contains(t, buf.String(), colorize(InfoLevel, FieldKeyLogrusError)+`="skipping unsupported field \"fn\""`)
+		assert.NotContains(t, buf.String(), colorize(InfoLevel, "fn")+"=")
+	})
+
+	t.Run("colored error with a conflicting field", func(t *testing.T) {
+		var buf bytes.Buffer
+		var sorted []string
+		l := New()
+		l.SetOutput(&buf)
+		l.SetFormatter(&TextFormatter{
+			DisableTimestamp: true,
+			ForceColors:      true,
+			FieldMap:         FieldMap{FieldKeyLogrusError: "diagnostic"},
+			SortingFunc:      func(keys []string) { sorted = keys },
+		})
+
+		l.WithField("diagnostic", "user").WithField("fn", func() {}).Warn("test")
+
+		assert.Equal(t, []string{"fields.diagnostic"}, sorted)
+		assert.Contains(t, buf.String(), colorize(WarnLevel, "diagnostic")+`="skipping unsupported field \"fn\""`)
+		assert.Contains(t, buf.String(), colorize(WarnLevel, "fields.diagnostic")+"=user")
+	})
+
 	// This is testing the current behavior; error is preserved, even if an
 	// unsupported value was dropped and replaced with a supported value for
 	// the same field.

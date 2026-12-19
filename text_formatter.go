@@ -294,6 +294,12 @@ func (f *TextFormatter) printColored(b *bytes.Buffer, entry *Entry, keys []strin
 		}
 	}
 
+	// Like the other fixed fields, logrus_error stays out of SortingFunc.
+	if entry.err != "" {
+		key := f.FieldMap.resolve(FieldKeyLogrusError)
+		f.appendKeyValue(b, colorize(entry.Level, key), entry.err)
+	}
+
 	// Keys use the same color as the level-prefix.
 	for _, k := range keys {
 		b.WriteByte(' ')
