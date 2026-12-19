@@ -63,6 +63,9 @@ func NewHandler(logger *logrus.Logger, opts *HandlerOptions) *Handler {
 	return &Handler{
 		logger: logger,
 		opts:   *opts,
+		// Entry.Log clones this map for hooks, which may add fields
+		// even when the record has no attributes.
+		fields: make(logrus.Fields),
 	}
 }
 
@@ -111,12 +114,9 @@ func (h *Handler) Handle(ctx context.Context, record slog.Record) error {
 		entry.Caller = &frame
 	}
 
-	if n := record.NumAttrs(); n > 0 {
+	if record.NumAttrs() > 0 {
 		// Clone before mutating the handler's fields.
 		entry.Data = maps.Clone(h.fields)
-		if entry.Data == nil {
-			entry.Data = make(logrus.Fields, n)
-		}
 		record.Attrs(func(a slog.Attr) bool {
 			appendAttr(entry.Data, h.groups, a)
 			return true
@@ -135,9 +135,6 @@ func (h *Handler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	}
 	h2 := h.clone()
 	h2.fields = maps.Clone(h.fields)
-	if h2.fields == nil {
-		h2.fields = make(logrus.Fields, len(attrs))
-	}
 	for _, a := range attrs {
 		appendAttr(h2.fields, h.groups, a)
 	}
