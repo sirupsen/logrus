@@ -53,41 +53,35 @@ type Formatter interface {
 // It's not exported because it's still using Data in an opinionated way. It's to
 // avoid code duplication between the two default formatters.
 func prefixFieldClashes(data Fields, fieldMap FieldMap, reportCaller bool) {
-	timeKey := fieldMap.resolve(FieldKeyTime)
-	if t, ok := data[timeKey]; ok {
-		data["fields."+timeKey] = t
-		delete(data, timeKey)
-	}
-
-	msgKey := fieldMap.resolve(FieldKeyMsg)
-	if m, ok := data[msgKey]; ok {
-		data["fields."+msgKey] = m
-		delete(data, msgKey)
-	}
-
-	levelKey := fieldMap.resolve(FieldKeyLevel)
-	if l, ok := data[levelKey]; ok {
-		data["fields."+levelKey] = l
-		delete(data, levelKey)
-	}
-
-	logrusErrKey := fieldMap.resolve(FieldKeyLogrusError)
-	if l, ok := data[logrusErrKey]; ok {
-		data["fields."+logrusErrKey] = l
-		delete(data, logrusErrKey)
-	}
+	prefixFieldClash(data, fieldMap.resolve(FieldKeyTime))
+	prefixFieldClash(data, fieldMap.resolve(FieldKeyMsg))
+	prefixFieldClash(data, fieldMap.resolve(FieldKeyLevel))
+	prefixFieldClash(data, fieldMap.resolve(FieldKeyLogrusError))
 
 	// If reportCaller is not set, 'func' and 'file' will not conflict.
 	if reportCaller {
-		funcKey := fieldMap.resolve(FieldKeyFunc)
-		if l, ok := data[funcKey]; ok {
-			data["fields."+funcKey] = l
-			delete(data, funcKey)
-		}
-		fileKey := fieldMap.resolve(FieldKeyFile)
-		if l, ok := data[fileKey]; ok {
-			data["fields."+fileKey] = l
-			delete(data, fileKey)
-		}
+		prefixFieldClash(data, fieldMap.resolve(FieldKeyFunc))
+		prefixFieldClash(data, fieldMap.resolve(FieldKeyFile))
 	}
+}
+
+// prefixFieldClash moves data[key] to "fields."+key. If that key is already
+// taken by another user field, the prefix is repeated ("fields.fields."+key,
+// and so on) until an unused key is found, so renaming a clashing field
+// never silently overwrites an existing field.
+func prefixFieldClash(data Fields, key string) {
+	value, ok := data[key]
+	if !ok {
+		return
+	}
+	delete(data, key)
+
+	prefixed := "fields." + key
+	for {
+		if _, exists := data[prefixed]; !exists {
+			break
+		}
+		prefixed = "fields." + prefixed
+	}
+	data[prefixed] = value
 }
