@@ -121,7 +121,9 @@ func (entry *Entry) dup() *Entry {
 	return &Entry{
 		Logger:  entry.Logger,
 		Time:    entry.Time,
+		Level:   entry.Level,
 		Caller:  entry.Caller,
+		Message: entry.Message,
 		Context: entry.Context,
 		err:     entry.err,
 	}

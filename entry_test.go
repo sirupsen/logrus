@@ -654,3 +654,13 @@ func TestEntryDataIsMutable(t *testing.T) {
 		"three": 3,
 	}, hook.Entries[1].Data)
 }
+
+func TestEntryDupPreservesLevelAndMessage(t *testing.T) {
+	entry := logrus.NewEntry(logrus.New())
+	entry.Level = logrus.ErrorLevel
+	entry.Message = "boom"
+
+	dup := entry.Dup()
+	assert.Equal(t, logrus.ErrorLevel, dup.Level)
+	assert.Equal(t, "boom", dup.Message)
+}
