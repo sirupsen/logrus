@@ -85,6 +85,30 @@ func TestFieldClashWithLevel(t *testing.T) {
 	}
 }
 
+// Renaming a clashing field to "fields.<key>" must not overwrite a user
+// field that already has that name; the prefix is repeated until the
+// renamed field has a key of its own, so no field is silently dropped.
+func TestFieldClashDoesNotOverwritePrefixedField(t *testing.T) {
+	entry := formatJSONEntry(t, &logrus.JSONFormatter{}, logrus.Fields{
+		"level":               "userlevel",
+		"fields.level":        "prefixed",
+		"fields.fields.level": "doubleprefixed",
+	})
+
+	if entry["level"] != "info" {
+		t.Errorf("Expected level to contain 'info'; got %v", entry["level"])
+	}
+	if entry["fields.level"] != "prefixed" {
+		t.Errorf("Expected fields.level to be preserved; got %v", entry["fields.level"])
+	}
+	if entry["fields.fields.level"] != "doubleprefixed" {
+		t.Errorf("Expected fields.fields.level to be preserved; got %v", entry["fields.fields.level"])
+	}
+	if entry["fields.fields.fields.level"] != "userlevel" {
+		t.Errorf("Expected clashing level field under fields.fields.fields.level; got %v", entry["fields.fields.fields.level"])
+	}
+}
+
 func TestFieldClashWithRemappedFields(t *testing.T) {
 	formatter := &logrus.JSONFormatter{
 		FieldMap: logrus.FieldMap{

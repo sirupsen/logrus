@@ -828,6 +828,24 @@ func TestTextFormatterCallerFieldClash(t *testing.T) {
 			"clashing FieldMap keys must be moved to fields.*, not duplicated")
 	})
 
+	// Renaming a clashing field to "fields.<key>" must not overwrite a user
+	// field that already has that name.
+	t.Run("clashing field does not overwrite prefixed field", func(t *testing.T) {
+		f := &TextFormatter{DisableTimestamp: true, DisableColors: true}
+
+		b, err := f.Format(newEntry(Fields{
+			"level":               "userlevel",
+			"fields.level":        "prefixed",
+			"fields.fields.level": "doubleprefixed",
+		}))
+		require.NoError(t, err)
+
+		assert.Equal(t,
+			`level=info msg=hello func=pkg.Fn file="f.go:10" fields.fields.fields.level=userlevel fields.fields.level=doubleprefixed fields.level=prefixed`+"\n",
+			string(b),
+			"renaming a clashing field must not drop an existing fields.* field")
+	})
+
 	// CallerPrettyfier documents that returning an empty string removes the
 	// corresponding key. A clashing user field must not resurrect it.
 	t.Run("caller prettyfier can still remove the keys", func(t *testing.T) {
