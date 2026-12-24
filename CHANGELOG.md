@@ -13,6 +13,8 @@ Fixes:
   * Preserve user-provided timestamp fields in `JSONFormatter` and
     `TextFormatter` when `DisableTimestamp` is set, including timestamp
     fields remapped through `FieldMap`.
+  * Preserve existing prefixed fields in `JSONFormatter` and `TextFormatter`
+    when field names conflict.
   * Prevent `JSONFormatter` from panicking when logging errors whose
     `Error` method panics, including errors with nil pointer receivers.
 
