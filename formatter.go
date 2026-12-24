@@ -53,41 +53,29 @@ type Formatter interface {
 // It's not exported because it's still using Data in an opinionated way. It's to
 // avoid code duplication between the two default formatters.
 func prefixFieldClashes(data Fields, fieldMap FieldMap, reportCaller bool) {
-	timeKey := fieldMap.resolve(FieldKeyTime)
-	if t, ok := data[timeKey]; ok {
-		data["fields."+timeKey] = t
-		delete(data, timeKey)
+	prefix := func(key string) {
+		value, ok := data[key]
+		if !ok {
+			return
+		}
+		// The caller may have supplied both "level" and "fields.level".
+		dest := "fields." + key
+		for {
+			if _, exists := data[dest]; !exists {
+				break
+			}
+			dest = "fields." + dest
+		}
+		data[dest] = value
+		delete(data, key)
 	}
 
-	msgKey := fieldMap.resolve(FieldKeyMsg)
-	if m, ok := data[msgKey]; ok {
-		data["fields."+msgKey] = m
-		delete(data, msgKey)
-	}
-
-	levelKey := fieldMap.resolve(FieldKeyLevel)
-	if l, ok := data[levelKey]; ok {
-		data["fields."+levelKey] = l
-		delete(data, levelKey)
-	}
-
-	logrusErrKey := fieldMap.resolve(FieldKeyLogrusError)
-	if l, ok := data[logrusErrKey]; ok {
-		data["fields."+logrusErrKey] = l
-		delete(data, logrusErrKey)
-	}
-
-	// If reportCaller is not set, 'func' and 'file' will not conflict.
+	prefix(fieldMap.resolve(FieldKeyTime))
+	prefix(fieldMap.resolve(FieldKeyMsg))
+	prefix(fieldMap.resolve(FieldKeyLevel))
+	prefix(fieldMap.resolve(FieldKeyLogrusError))
 	if reportCaller {
-		funcKey := fieldMap.resolve(FieldKeyFunc)
-		if l, ok := data[funcKey]; ok {
-			data["fields."+funcKey] = l
-			delete(data, funcKey)
-		}
-		fileKey := fieldMap.resolve(FieldKeyFile)
-		if l, ok := data[fileKey]; ok {
-			data["fields."+fileKey] = l
-			delete(data, fileKey)
-		}
+		prefix(fieldMap.resolve(FieldKeyFunc))
+		prefix(fieldMap.resolve(FieldKeyFile))
 	}
 }

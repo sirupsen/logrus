@@ -12,6 +12,16 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
+func TestJSONFormatterPrefixedFieldCollision(t *testing.T) {
+	data := formatJSONEntry(t, &logrus.JSONFormatter{}, logrus.Fields{
+		"level":        "user",
+		"fields.level": "original",
+	})
+	if data["level"] != "info" || data["fields.level"] != "original" || data["fields.fields.level"] != "user" {
+		t.Fatalf("unexpected fields: %v", data)
+	}
+}
+
 func formatJSONEntry(t *testing.T, formatter *logrus.JSONFormatter, fields logrus.Fields) map[string]any {
 	t.Helper()
 
