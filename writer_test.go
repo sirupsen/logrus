@@ -68,30 +68,48 @@ func (b *bufferWithMu) String() string {
 }
 
 func TestWriterSplitNewlines(t *testing.T) {
-	buf := &bufferWithMu{
-		buf: bytes.NewBuffer(nil),
-	}
-	logger := logrus.New()
-	logger.Formatter = &logrus.TextFormatter{
-		DisableColors:    true,
-		DisableTimestamp: true,
-	}
-	logger.SetOutput(buf)
-	writer := logger.Writer()
+	const line = "bar\nfoo\n"
 
-	const logNum = 10
+	for _, tc := range []struct {
+		name  string
+		count int
+	}{
+		{
+			name:  "short write",
+			count: 1,
+		},
+		{
+			// Regression test for https://github.com/sirupsen/logrus/issues/1628.
+			name:  "write exceeding scanner buffer",
+			count: bufio.MaxScanTokenSize/len(line) + 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := &bufferWithMu{
+				buf: bytes.NewBuffer(nil),
+			}
 
-	for range logNum {
-		_, err := writer.Write([]byte("bar\nfoo\n"))
-		require.NoError(t, err, "writer.Write failed")
+			logger := logrus.New()
+			logger.Formatter = &logrus.TextFormatter{
+				DisableColors:    true,
+				DisableTimestamp: true,
+			}
+			logger.SetOutput(buf)
+			writer := logger.Writer()
+			defer func() { _ = writer.Close() }()
+
+			_, err := writer.Write([]byte(strings.Repeat(line, tc.count)))
+			require.NoError(t, err)
+			require.NoError(t, writer.Close())
+
+			// The writer processes input asynchronously and may still be
+			// logging entries after the pipe is closed.
+			require.Eventually(t, func() bool {
+				lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+				return len(lines) == tc.count*2
+			}, 5*time.Second, 10*time.Millisecond)
+		})
 	}
-	writer.Close()
-	// Test is flaky because it writes in another goroutine,
-	// we need to make sure to wait a bit so all write are done.
-	time.Sleep(500 * time.Millisecond)
-
-	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
-	assert.Len(t, lines, logNum*2, "logger printed incorrect number of lines")
 }
 
 func TestWriterSplitsMax64KB(t *testing.T) {
