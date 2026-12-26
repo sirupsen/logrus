@@ -3,8 +3,10 @@ package logrus_test
 import (
 	"bufio"
 	"bytes"
+	"io"
 	"log"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -125,4 +127,44 @@ func TestWriterSplitsMax64KB(t *testing.T) {
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
 	// we should have 4 lines because we wrote more than 64 KB each time
 	assert.Len(t, lines, 4, "logger printed incorrect number of lines")
+}
+
+// TestWriterFatalGoexit verifies that the pipe is closed when a custom
+// ExitFunc terminates the scanner goroutine using [runtime.Goexit].
+//
+// Regression test for https://github.com/sirupsen/logrus/issues/1629.
+func TestWriterFatalGoexit(t *testing.T) {
+	logger := logrus.New()
+	logger.SetOutput(io.Discard)
+
+	exited := make(chan struct{})
+	logger.ExitFunc = func(int) {
+		defer close(exited)
+		runtime.Goexit()
+	}
+
+	writer := logger.WriterLevel(logrus.FatalLevel)
+	defer func() { _ = writer.Close() }()
+
+	_, err := writer.Write([]byte("fatal\n"))
+	require.NoError(t, err)
+
+	select {
+	case <-exited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for ExitFunc")
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := writer.Write([]byte("another line\n"))
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, io.ErrClosedPipe)
+	case <-time.After(5 * time.Second):
+		t.Fatal("write blocked after scanner goroutine exited")
+	}
 }
