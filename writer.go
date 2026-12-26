@@ -62,6 +62,7 @@ func (entry *Entry) WriterLevel(level Level) *io.PipeWriter {
 
 // writerScanner scans the input from the reader and writes it to the logger
 func (entry *Entry) writerScanner(reader *io.PipeReader, printFunc func(args ...any)) {
+	defer func() { _ = reader.Close() }()
 	scanner := bufio.NewScanner(reader)
 
 	// Set the buffer size to the maximum token size to avoid buffer overflows
@@ -89,9 +90,6 @@ func (entry *Entry) writerScanner(reader *io.PipeReader, printFunc func(args ...
 	if err := scanner.Err(); err != nil {
 		entry.Errorf("Error while reading from Writer: %s", err)
 	}
-
-	// Close the reader when we are done
-	reader.Close()
 }
 
 // WriterFinalizer is a finalizer function that closes then given writer when it is garbage collected
