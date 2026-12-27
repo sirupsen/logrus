@@ -390,8 +390,7 @@ func (f *TextFormatter) appendString(b *bytes.Buffer, s string) {
 		return
 	}
 
-	var tmp [128]byte
-	b.Write(strconv.AppendQuote(tmp[:0], s))
+	appendQuoted(b, s)
 }
 
 func (f *TextFormatter) appendBytes(b *bytes.Buffer, bs []byte) {
@@ -405,8 +404,18 @@ func (f *TextFormatter) appendBytes(b *bytes.Buffer, bs []byte) {
 		return
 	}
 
+	appendQuoted(b, string(bs))
+}
+
+func appendQuoted(b *bytes.Buffer, s string) {
+	// Keep the stack scratch space for small buffers. Escaping can still
+	// expand the result beyond the available space.
 	var tmp [128]byte
-	b.Write(strconv.AppendQuote(tmp[:0], string(bs)))
+	dst := tmp[:0]
+	if b.Available() >= len(tmp) && b.Available() >= len(s)+2 {
+		dst = b.AvailableBuffer()
+	}
+	b.Write(strconv.AppendQuote(dst, s))
 }
 
 func (f *TextFormatter) appendNumeric(b *bytes.Buffer, out []byte) {
