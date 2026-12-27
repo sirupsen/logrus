@@ -307,9 +307,9 @@ func TestJSONFieldClashes(t *testing.T) {
 				"time": "user time",
 			},
 			want: map[string]any{
-				"msg":         "oh hai",
-				"level":       "info",
-				"fields.time": "user time",
+				"msg":   "oh hai",
+				"level": "info",
+				"time":  "user time",
 			},
 		},
 	}
@@ -606,5 +606,53 @@ func TestJSONFormatterPanickingError(t *testing.T) {
 				t.Errorf("got %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestJSONDisableTimestampPreservesUserTimeField(t *testing.T) {
+	entry := formatJSONEntry(t, &logrus.JSONFormatter{DisableTimestamp: true}, logrus.Fields{
+		"time": "from application",
+	})
+
+	if entry["time"] != "from application" {
+		t.Errorf("Expected 'time' field to be 'from application', got %v", entry["time"])
+	}
+	if _, ok := entry["fields.time"]; ok {
+		t.Errorf("Unexpected 'fields.time' present: %v", entry["fields.time"])
+	}
+}
+
+func TestJSONDisableTimestampWithCustomFieldMap(t *testing.T) {
+	entry := formatJSONEntry(t, &logrus.JSONFormatter{
+		DisableTimestamp: true,
+		FieldMap: logrus.FieldMap{
+			logrus.FieldKeyTime: "@timestamp",
+		},
+	}, logrus.Fields{
+		"@timestamp": "from application",
+		"time":       "normal time field",
+	})
+
+	if entry["@timestamp"] != "from application" {
+		t.Errorf("Expected '@timestamp' field to be 'from application', got %v", entry["@timestamp"])
+	}
+	if entry["time"] != "normal time field" {
+		t.Errorf("Expected 'time' field to be 'normal time field', got %v", entry["time"])
+	}
+	if _, ok := entry["fields.@timestamp"]; ok {
+		t.Errorf("Unexpected 'fields.@timestamp' present: %v", entry["fields.@timestamp"])
+	}
+}
+
+func TestJSONEnableTimestampRenamesUserTimeField(t *testing.T) {
+	entry := formatJSONEntry(t, &logrus.JSONFormatter{}, logrus.Fields{
+		"time": "from application",
+	})
+
+	if entry["fields.time"] != "from application" {
+		t.Errorf("Expected 'fields.time' field to be 'from application', got %v", entry["fields.time"])
+	}
+	if entry["time"] == "from application" {
+		t.Errorf("Expected 'time' field to be automatic timestamp, got %v", entry["time"])
 	}
 }

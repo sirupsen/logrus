@@ -52,13 +52,16 @@ type Formatter interface {
 //	{"level":"info","fields.level":1,"msg":"hello","time":"..."}
 //
 // Reserved field names honor FieldMap and remain reserved even if their
-// built-in values are not emitted. Caller fields are only reserved when
-// reportCaller is true.
-func prefixFieldClashes(data Fields, fieldMap FieldMap, reportCaller bool) {
-	timeKey := fieldMap.resolve(FieldKeyTime)
-	if t, ok := data[timeKey]; ok {
-		data["fields."+timeKey] = t
-		delete(data, timeKey)
+// built-in values are not emitted, except that the time field is only
+// reserved when disableTimestamp is false and caller fields are only
+// reserved when reportCaller is true.
+func prefixFieldClashes(data Fields, fieldMap FieldMap, reportCaller bool, disableTimestamp bool) {
+	if !disableTimestamp {
+		timeKey := fieldMap.resolve(FieldKeyTime)
+		if t, ok := data[timeKey]; ok {
+			data["fields."+timeKey] = t
+			delete(data, timeKey)
+		}
 	}
 
 	msgKey := fieldMap.resolve(FieldKeyMsg)
