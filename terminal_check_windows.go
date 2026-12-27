@@ -1,4 +1,4 @@
-//go:build windows && !appengine && !tinygo
+//go:build windows && !tinygo
 
 package logrus
 
