@@ -112,6 +112,8 @@ func TestWriterSplitNewlines(t *testing.T) {
 	}
 }
 
+// TestWriterSplitsMax64KB verifies that oversized lines are split into
+// chunks of at most 64 KiB, independently of write boundaries.
 func TestWriterSplitsMax64KB(t *testing.T) {
 	buf := &bufferWithMu{
 		buf: bytes.NewBuffer(nil),
@@ -123,28 +125,27 @@ func TestWriterSplitsMax64KB(t *testing.T) {
 	}
 	logger.SetOutput(buf)
 	writer := logger.Writer()
+	defer func() { _ = writer.Close() }()
 
 	// write more than 64KB
 	const bigWriteLen = bufio.MaxScanTokenSize + 100
-	output := make([]byte, bigWriteLen)
-	// lets not write zero bytes
-	for i := range bigWriteLen {
-		output[i] = 'A'
-	}
+	output := bytes.Repeat([]byte("A"), bigWriteLen)
 
 	for range 3 {
-		len, err := writer.Write(output)
+		n, err := writer.Write(output)
 		require.NoError(t, err, "writer.Write failed")
-		assert.Equal(t, bigWriteLen, len, "bytes written")
+		assert.Equal(t, bigWriteLen, n, "bytes written")
 	}
-	writer.Close()
-	// Test is flaky because it writes in another goroutine,
-	// we need to make sure to wait a bit so all write are done.
-	time.Sleep(500 * time.Millisecond)
+	require.NoError(t, writer.Close())
 
-	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
-	// we should have 4 lines because we wrote more than 64 KB each time
-	assert.Len(t, lines, 4, "logger printed incorrect number of lines")
+	// The writer processes input asynchronously and may still be
+	// logging entries after the pipe is closed.
+	//
+	// Expect three full 64 KiB chunks and one partial chunk.
+	require.Eventually(t, func() bool {
+		lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+		return len(lines) == 4
+	}, 5*time.Second, 10*time.Millisecond)
 }
 
 // TestWriterFatalGoexit verifies that the pipe is closed when a custom
