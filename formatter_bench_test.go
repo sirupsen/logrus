@@ -1,8 +1,10 @@
 package logrus_test
 
 import (
+	"bytes"
 	"fmt"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -133,6 +135,49 @@ func BenchmarkLargeColoredTextFormatter(b *testing.B) {
 	doBenchmark(b, &logrus.TextFormatter{ForceColors: true}, largeFields)
 }
 
+// BenchmarkQuotedTextFormatter measures quoting overhead for messages
+// and byte fields, with and without reuse of the output buffer.
+func BenchmarkQuotedTextFormatter(b *testing.B) {
+	long := strings.Repeat("upstream request failed: connection reset by peer; ", 8)
+
+	for _, tc := range []struct {
+		name   string
+		msg    string
+		fields logrus.Fields
+	}{
+		{name: "short", msg: "request failed"},
+		{name: "long", msg: long},
+		{name: "escaped", msg: strings.Repeat("key=\"value\"\n", 32)},
+		{name: "short_bytes", fields: logrus.Fields{"detail": []byte("request failed")}},
+		{name: "long_bytes", fields: logrus.Fields{"detail": []byte(long)}},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			for _, reuse := range []bool{false, true} {
+				name := "fresh"
+				if reuse {
+					name = "reused"
+				}
+
+				b.Run(name, func(b *testing.B) {
+					f := &logrus.TextFormatter{
+						DisableColors:    true,
+						DisableTimestamp: true,
+					}
+					entry := &logrus.Entry{
+						Level:   logrus.InfoLevel,
+						Message: tc.msg,
+						Data:    tc.fields,
+					}
+					if reuse {
+						entry.Buffer = &bytes.Buffer{}
+					}
+					benchmarkFormat(b, f, entry)
+				})
+			}
+		})
+	}
+}
+
 func BenchmarkSmallJSONFormatter(b *testing.B) {
 	doBenchmark(b, &logrus.JSONFormatter{}, smallFields)
 }
@@ -142,16 +187,16 @@ func BenchmarkLargeJSONFormatter(b *testing.B) {
 }
 
 func doBenchmark(b *testing.B, formatter logrus.Formatter, fields logrus.Fields) {
-	logger := logrus.New()
-
-	entry := &logrus.Entry{
+	benchmarkFormat(b, formatter, &logrus.Entry{
 		Time:    time.Time{},
 		Level:   logrus.InfoLevel,
 		Message: "message",
 		Data:    fields,
-		Logger:  logger,
-	}
+		Logger:  logrus.New(),
+	})
+}
 
+func benchmarkFormat(b *testing.B, formatter logrus.Formatter, entry *logrus.Entry) {
 	// Warm once to determine output size and validate.
 	d, err := formatter.Format(entry)
 	if err != nil {
@@ -162,6 +207,9 @@ func doBenchmark(b *testing.B, formatter logrus.Formatter, fields logrus.Fields)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {
+		if entry.Buffer != nil {
+			entry.Buffer.Reset()
+		}
 		d, err = formatter.Format(entry)
 		if err != nil {
 			b.Fatal(err)
