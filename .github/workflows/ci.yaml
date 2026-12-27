@@ -33,10 +33,33 @@ jobs:
       - name: Install golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
 
-  cross:
-    name: Cross
-    timeout-minutes: 15
+  cross-matrix:
+    name: Prepare cross-build matrix
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      goos: ${{ steps.matrix.outputs.goos }}
+    steps:
+      - name: Install Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - name: Generate matrix
+        id: matrix
+        run: |
+          echo "goos=$(go tool dist list | cut -d/ -f1 | sort -u | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
+
+  cross:
+    name: Cross (${{ matrix.goos }})
+    needs: cross-matrix
+    timeout-minutes: 15
+    # ARM64 runners are noticeably faster for cross-compilation.
+    runs-on: ubuntu-26.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        goos: ${{ fromJSON(needs.cross-matrix.outputs.goos) }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,10 +68,12 @@ jobs:
         with:
           go-version: stable
       - name: Build
+        env:
+          GOOS: ${{ matrix.goos }}
         run: |
-          for target in $(go tool dist list); do
-            echo "Building for $target"
-            GOOS=${target%/*} GOARCH=${target#*/} go build ./...
+          for target in $(go tool dist list | grep "^${GOOS}/"); do
+            GOARCH=${target#*/} \
+              /usr/bin/time -f "Building for $target: %es" go build ./...
           done
 
   test:
