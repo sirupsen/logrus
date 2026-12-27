@@ -142,16 +142,16 @@ func BenchmarkLargeJSONFormatter(b *testing.B) {
 }
 
 func doBenchmark(b *testing.B, formatter logrus.Formatter, fields logrus.Fields) {
-	logger := logrus.New()
-
-	entry := &logrus.Entry{
+	benchmarkFormat(b, formatter, &logrus.Entry{
 		Time:    time.Time{},
 		Level:   logrus.InfoLevel,
 		Message: "message",
 		Data:    fields,
-		Logger:  logger,
-	}
+		Logger:  logrus.New(),
+	})
+}
 
+func benchmarkFormat(b *testing.B, formatter logrus.Formatter, entry *logrus.Entry) {
 	// Warm once to determine output size and validate.
 	d, err := formatter.Format(entry)
 	if err != nil {
@@ -162,6 +162,9 @@ func doBenchmark(b *testing.B, formatter logrus.Formatter, fields logrus.Fields)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {
+		if entry.Buffer != nil {
+			entry.Buffer.Reset()
+		}
 		d, err = formatter.Format(entry)
 		if err != nil {
 			b.Fatal(err)
