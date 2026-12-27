@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -845,4 +846,35 @@ func TestTextFormatterCallerFieldClash(t *testing.T) {
 			string(b),
 			"keys removed by CallerPrettyfier must not be emitted with empty values")
 	})
+}
+
+// TestTextFormatterQuotedValues verifies that quoting and escaping produce
+// identical output regardless of the available buffer capacity.
+func TestTextFormatterQuotedValues(t *testing.T) {
+	f := TextFormatter{DisableColors: true, DisableTimestamp: true}
+
+	for _, value := range []string{
+		"short value",
+		strings.Repeat("line\t\"\xff\n", 30),
+	} {
+		want := "level=info msg=" + strconv.Quote(value) + " detail=" + strconv.Quote(value) + "\n"
+
+		for _, size := range []int{0, 256, len(want)} {
+			for _, field := range []any{value, []byte(value), errors.New(value)} {
+				t.Run(fmt.Sprintf("%T/len=%d/cap=%d", field, len(value), size), func(t *testing.T) {
+					var buf bytes.Buffer
+					buf.Grow(size)
+
+					out, err := f.Format(&Entry{
+						Level:   InfoLevel,
+						Message: value,
+						Buffer:  &buf,
+						Data:    Fields{"detail": field},
+					})
+					require.NoError(t, err)
+					assert.Equal(t, want, string(out))
+				})
+			}
+		}
+	}
 }
