@@ -337,26 +337,32 @@ func TestDisableTimestampWithColoredOutput(t *testing.T) {
 	}
 }
 
+// TestNewlineBehavior verifies that colored formatting trims exactly one
+// trailing newline to avoid adding an extra newline, consistent with the
+// standard library log package.
+//
+// TODO(thaJeztah): consider escaping embedded newlines and other control characters to prevent malformed log records and log injection.
 func TestNewlineBehavior(t *testing.T) {
 	tf := &TextFormatter{ForceColors: true}
 
-	// Ensure a single new line is removed as per stdlib log
-	e := NewEntry(StandardLogger())
-	e.Message = "test message\n"
-	b, _ := tf.Format(e)
-	if bytes.Contains(b, []byte("test message\n")) {
-		t.Error("first newline at end of Entry.Message resulted in unexpected 2 newlines in output. Expected newline to be removed.")
-	}
+	for _, tc := range []struct {
+		doc     string
+		message string
+		want    string
+	}{
+		{doc: "no newline", message: "test message", want: "test message "},
+		{doc: "single newline", message: "test message\n", want: "test message "},
+		{doc: "double newline", message: "test message\n\n", want: "test message\n "},
+	} {
+		t.Run(tc.doc, func(t *testing.T) {
+			e := NewEntry(StandardLogger())
+			e.Message = tc.message
 
-	// Ensure a double new line is reduced to a single new line
-	e = NewEntry(StandardLogger())
-	e.Message = "test message\n\n"
-	b, _ = tf.Format(e)
-	if bytes.Contains(b, []byte("test message\n\n")) {
-		t.Error("Double newline at end of Entry.Message resulted in unexpected 2 newlines in output. Expected single newline")
-	}
-	if !bytes.Contains(b, []byte("test message\n")) {
-		t.Error("Double newline at end of Entry.Message did not result in a single newline after formatting")
+			b, err := tf.Format(e)
+			require.NoError(t, err)
+			assert.Contains(t, string(b), tc.want)
+			assert.Equal(t, tc.message, e.Message, "formatting must not modify the entry")
+		})
 	}
 }
 
