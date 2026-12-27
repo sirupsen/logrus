@@ -54,7 +54,8 @@ jobs:
     name: Cross (${{ matrix.goos }})
     needs: cross-matrix
     timeout-minutes: 15
-    runs-on: ubuntu-latest
+    # ARM64 runners are noticeably faster for cross-compilation.
+    runs-on: ubuntu-26.04-arm
     strategy:
       fail-fast: false
       matrix:
