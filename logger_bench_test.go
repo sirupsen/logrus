@@ -64,7 +64,7 @@ func BenchmarkLoggerLog(b *testing.B) {
 	logger := logrus.New()
 	logger.SetFormatter(nopFormatter{})
 	logger.SetLevel(logrus.InfoLevel)
-	logger.SetOutput(io.Discard)
+	logger.SetOutput(discardWriter{io.Discard})
 
 	b.Run("disabled_level", func(b *testing.B) {
 		b.ReportAllocs()
@@ -99,12 +99,12 @@ func BenchmarkLoggerTextFormatter(b *testing.B) {
 
 func doLoggerBenchmarkWithFormatter(b *testing.B, f logrus.Formatter) {
 	b.SetParallelism(100)
-	log := logrus.New()
-	log.Formatter = f
-	log.Out = io.Discard
+	logger := logrus.New()
+	logger.SetFormatter(f)
+	logger.SetOutput(discardWriter{io.Discard})
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
-			log.
+			logger.
 				WithField("foo1", "bar1").
 				WithField("foo2", "bar2").
 				Info("this is a dummy log")
