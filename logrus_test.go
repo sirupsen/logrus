@@ -22,7 +22,7 @@ import (
 func skipIfCallerUnsupported(t *testing.T) {
 	t.Helper()
 	if runtime.Compiler == "tinygo" {
-		// TinyGo currently (v0.44.0) doesn't support `runtime.Caller`;
+		// TinyGo currently (v0.45.0) doesn't support `runtime.Caller`;
 		// https://tinygo.org/docs/reference/lang-support/stdlib/#logslog
 		t.Skip("TinyGo does not support runtime.Caller")
 	}

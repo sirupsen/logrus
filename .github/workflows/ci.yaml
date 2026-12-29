@@ -123,13 +123,15 @@ jobs:
           sudo dpkg -i "${tinygo_deb}"
           tinygo version
         env:
-          TINYGO_VERSION: 0.44.0
-          TINYGO_CHECKSUM: "sha256:8810b20d88236a1353e35641a6a56df1720a7db97006aacc2c6656a3bb090b74"
+          TINYGO_VERSION: 0.45.0
+          TINYGO_CHECKSUM: "sha256:f34269122b1dc0982f80d6a95483cffeecdb661f49e81b4307729dd7a33e96ce"
       - name: Test
-        # Run with "safe" tag to avoid "panic: reflect.Value has no flag field"
-        # coming from go-spew (or the next testify version);
-        # https://github.com/davecgh/go-spew/blob/v1.1.1/spew/bypass.go#L105-L109
-        # https://github.com/stretchr/testify/blob/001eb7946baf451879253643e4ce4b38eaa0d4a7/internal/spew/bypass.go#L106-L110
+        # Run with the "safe" tag to avoid "panic: reflect.Value has no flag field"
+        # in testify's internal spew implementation, which assumes gc's reflect.Value layout.
+        # https://github.com/stretchr/testify/blob/v1.12.1/internal/spew/bypass.go#L106-L110
+        #
+        # TODO(thaJeztah): Remove "-tags safe" once testify's build constraints account for TinyGo.
+        # https://github.com/stretchr/testify/blob/v1.12.1/internal/spew/bypass.go#L21-L22
         run: tinygo test -tags safe -v ./...
       - name: Test Windows (cross-compile)
         run: GOOS=windows tinygo test -tags safe -v -c .

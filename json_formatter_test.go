@@ -512,10 +512,7 @@ func TestJSONFormatterPanickingError(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.doc, func(t *testing.T) {
 			if tc.skipTiny && runtime.Compiler == "tinygo" {
-				// tinygo doesn't support t.Skip
-				msg := "TinyGo does not panic when invoking a value-receiver method through a nil pointer"
-				t.Log(msg+"\n\r--- SKIP:", t.Name(), "(0.00s)")
-				return
+				t.Skip("TinyGo does not panic when invoking a value-receiver method through a nil pointer")
 			}
 			entry := formatJSONEntry(t, &logrus.JSONFormatter{}, logrus.Fields{"test": tc.value})
 			got, ok := entry["test"]
