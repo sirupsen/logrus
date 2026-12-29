@@ -80,6 +80,41 @@ func TestBufferPool(t *testing.T) {
 	}
 }
 
+// TestLoggerLogMethods verifies message formatting across the generic
+// logging methods.
+//
+// Level-specific methods are covered indirectly by TestExportedLogging.
+func TestLoggerLogMethods(t *testing.T) {
+	logger, hook := test.NewNullLogger()
+	logger.SetLevel(logrus.TraceLevel)
+
+	tests := []struct {
+		doc  string
+		log  func()
+		want string
+	}{
+		{doc: "Log/strings", log: func() { logger.Log(logrus.InfoLevel, "test", "test") }, want: "testtest"},
+		{doc: "Log/mixed", log: func() { logger.Log(logrus.InfoLevel, "test", 10) }, want: "test10"},
+		{doc: "Log/non-strings", log: func() { logger.Log(logrus.InfoLevel, 10, 10) }, want: "10 10"},
+		{doc: "Logln/strings", log: func() { logger.Logln(logrus.InfoLevel, "test", "test") }, want: "test test"},
+		{doc: "Logln/mixed", log: func() { logger.Logln(logrus.InfoLevel, "test", 10) }, want: "test 10"},
+		{doc: "Logln/non-strings", log: func() { logger.Logln(logrus.InfoLevel, 10, 10) }, want: "10 10"},
+		{doc: "Logf", log: func() { logger.Logf(logrus.InfoLevel, "test %d", 10) }, want: "test 10"},
+		{doc: "LogFn", log: func() { logger.LogFn(logrus.InfoLevel, func() []any { return []any{"test", 10} }) }, want: "test10"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			hook.Reset()
+			tc.log()
+
+			require.Len(t, hook.Entries, 1)
+			assert.Equal(t, tc.want, hook.Entries[0].Message)
+			assert.Equal(t, logrus.InfoLevel, hook.Entries[0].Level)
+		})
+	}
+}
+
 // TestLoggerLogPanicLevelDoesNotPanic verifies that generic Log methods treat
 // PanicLevel as severity only and do not trigger panic behavior.
 //
