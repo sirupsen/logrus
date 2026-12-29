@@ -2,8 +2,9 @@ package logrus
 
 import (
 	"bytes"
-	"fmt"
+	"errors"
 	"log"
+	"strconv"
 )
 
 // Fields type, used to pass to [WithFields].
@@ -59,7 +60,7 @@ func parseLevel(b []byte) (Level, error) {
 	case bytes.EqualFold(b, []byte("trace")):
 		return TraceLevel, nil
 	default:
-		return 0, fmt.Errorf("not a valid logrus Level: %q", b)
+		return 0, errors.New("not a valid logrus Level: " + strconv.Quote(string(b)))
 	}
 }
 
@@ -80,7 +81,7 @@ func (level Level) MarshalText() ([]byte, error) {
 	case TraceLevel, DebugLevel, InfoLevel, WarnLevel, ErrorLevel, FatalLevel, PanicLevel:
 		return []byte(level.String()), nil
 	default:
-		return nil, fmt.Errorf("not a valid logrus level %d", level)
+		return nil, errors.New("not a valid logrus level " + strconv.FormatUint(uint64(level), 10))
 	}
 }
 
