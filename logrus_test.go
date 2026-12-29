@@ -641,20 +641,6 @@ func TestEntryWriter(t *testing.T) {
 	assert.Equal(t, "warning", fields["level"])
 }
 
-func TestReportCallerOnTextFormatter(t *testing.T) {
-	skipIfCallerUnsupported(t)
-	l := New()
-	l.SetOutput(io.Discard)
-
-	l.Formatter.(*TextFormatter).ForceColors = true
-	l.Formatter.(*TextFormatter).DisableColors = false
-	l.WithFields(Fields{"func": "func", "file": "file"}).Info("test")
-
-	l.Formatter.(*TextFormatter).ForceColors = false
-	l.Formatter.(*TextFormatter).DisableColors = true
-	l.WithFields(Fields{"func": "func", "file": "file"}).Info("test")
-}
-
 func TestSetReportCallerRace(t *testing.T) {
 	skipIfCallerUnsupported(t)
 	l := New()

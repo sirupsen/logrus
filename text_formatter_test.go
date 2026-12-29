@@ -900,6 +900,33 @@ func TestTextFormatterCallerFieldClash(t *testing.T) {
 	})
 }
 
+// TestTextFormatterCallerFieldsWithoutCaller verifies that user-supplied
+// caller fields are preserved when caller information is absent.
+//
+// Regression test for https://github.com/sirupsen/logrus/issues/852.
+func TestTextFormatterCallerFieldsWithoutCaller(t *testing.T) {
+	for _, colored := range []bool{false, true} {
+		t.Run(fmt.Sprintf("colored=%t", colored), func(t *testing.T) {
+			f := &TextFormatter{
+				ForceColors:      colored,
+				DisableColors:    !colored,
+				DisableTimestamp: true,
+			}
+			b, err := f.Format(&Entry{
+				Level:   InfoLevel,
+				Message: "test",
+				Data: Fields{
+					"func": "userfunc",
+					"file": "userfile",
+				},
+			})
+			require.NoError(t, err)
+			assert.Contains(t, string(b), "userfunc")
+			assert.Contains(t, string(b), "userfile")
+		})
+	}
+}
+
 // TestTextFormatterQuotedValues verifies that quoting and escaping produce
 // identical output regardless of the available buffer capacity.
 func TestTextFormatterQuotedValues(t *testing.T) {
