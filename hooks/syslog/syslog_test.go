@@ -1,4 +1,4 @@
-// TinyGo currently (v0.44.0) doesn't fully support `log/syslog`;
+// TinyGo currently (v0.45.0) doesn't fully support `log/syslog`;
 // https://tinygo.org/docs/reference/lang-support/stdlib/#logsyslog
 //go:build !windows && !nacl && !plan9 && !tinygo
 

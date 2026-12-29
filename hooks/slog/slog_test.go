@@ -154,7 +154,7 @@ func (h *recordHandler) Handle(ctx context.Context, r slog.Record) error {
 // source position and forwards a zero PC when caller information is unavailable.
 func TestHook_source(t *testing.T) {
 	if runtime.Compiler == "tinygo" {
-		// TinyGo currently (v0.44.0) doesn't support `runtime.Caller`;
+		// TinyGo currently (v0.45.0) doesn't support `runtime.Caller`;
 		// https://tinygo.org/docs/reference/lang-support/stdlib/#logslog
 		t.Skip("TinyGo does not support runtime.Caller")
 	}

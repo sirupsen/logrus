@@ -123,8 +123,8 @@ jobs:
           sudo dpkg -i "${tinygo_deb}"
           tinygo version
         env:
-          TINYGO_VERSION: 0.44.0
-          TINYGO_CHECKSUM: "sha256:8810b20d88236a1353e35641a6a56df1720a7db97006aacc2c6656a3bb090b74"
+          TINYGO_VERSION: 0.45.0
+          TINYGO_CHECKSUM: "sha256:f34269122b1dc0982f80d6a95483cffeecdb661f49e81b4307729dd7a33e96ce"
       - name: Test
         # Run with "safe" tag to avoid "panic: reflect.Value has no flag field"
         # coming from go-spew (or the next testify version);
