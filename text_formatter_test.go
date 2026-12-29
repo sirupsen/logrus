@@ -179,25 +179,31 @@ func TestEscaping(t *testing.T) {
 	}
 }
 
+// TestTimestampFormat verifies that TextFormatter honors TimestampFormat
+// and defaults to RFC3339 when no format is specified.
 func TestTimestampFormat(t *testing.T) {
-	checkTimeStr := func(format string) {
-		customFormatter := &TextFormatter{DisableColors: true, TimestampFormat: format}
-		customStr, _ := customFormatter.Format(WithField("test", "test"))
-		timeStart := bytes.Index(customStr, ([]byte)("time="))
-		timeEnd := bytes.Index(customStr, ([]byte)("level="))
-		timeStr := customStr[timeStart+5+len("\"") : timeEnd-1-len("\"")]
-		if format == "" {
-			format = time.RFC3339
-		}
-		_, e := time.Parse(format, (string)(timeStr))
-		if e != nil {
-			t.Errorf("time string \"%s\" did not match provided time format \"%s\": %s", timeStr, format, e)
-		}
-	}
+	ts := time.Date(2026, 1, 2, 3, 4, 5, 123456789, time.UTC)
 
-	checkTimeStr("2006-01-02T15:04:05.000000000Z07:00")
-	checkTimeStr("Mon Jan _2 15:04:05 2006")
-	checkTimeStr("")
+	for _, format := range []string{
+		"2006-01-02T15:04:05.000000000Z07:00",
+		"Mon Jan _2 15:04:05 2006",
+		"",
+	} {
+		t.Run(format, func(t *testing.T) {
+			tf := &TextFormatter{
+				DisableColors:   true,
+				TimestampFormat: format,
+			}
+
+			b, err := tf.Format(&Entry{Time: ts})
+			require.NoError(t, err)
+
+			if format == "" {
+				format = time.RFC3339
+			}
+			assert.Contains(t, string(b), ts.Format(format))
+		})
+	}
 }
 
 func TestDisableLevelTruncation(t *testing.T) {
@@ -328,13 +334,19 @@ func TestPadLevelText(t *testing.T) {
 	}
 }
 
+// TestDisableTimestampWithColoredOutput verifies that DisableTimestamp
+// suppresses timestamps even when colored output is enabled.
 func TestDisableTimestampWithColoredOutput(t *testing.T) {
-	tf := &TextFormatter{DisableTimestamp: true, ForceColors: true}
-
-	b, _ := tf.Format(WithField("test", "test"))
-	if strings.Contains(string(b), "[0000]") {
-		t.Error("timestamp not expected when DisableTimestamp is true")
+	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	tf := &TextFormatter{
+		DisableTimestamp: true,
+		ForceColors:      true,
+		FullTimestamp:    true,
 	}
+
+	b, err := tf.Format(&Entry{Time: ts})
+	require.NoError(t, err)
+	assert.NotContains(t, string(b), ts.Format(time.RFC3339))
 }
 
 // TestNewlineBehavior verifies that colored formatting trims exactly one

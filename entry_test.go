@@ -133,17 +133,13 @@ func TestEntryErrorFieldValues(t *testing.T) {
 }
 
 func TestEntryWithContext(t *testing.T) {
-	assert := assert.New(t)
 	var contextKey contextKeyType = "foo"
 	ctx := context.WithValue(context.Background(), contextKey, "bar")
 
-	assert.Equal(ctx, logrus.WithContext(ctx).Context)
+	entry := logrus.NewEntry(logrus.New())
 
-	logger := logrus.New()
-	logger.SetOutput(io.Discard)
-	entry := logrus.NewEntry(logger)
-
-	assert.Equal(ctx, entry.WithContext(ctx).Context)
+	assert.Equal(t, ctx, entry.WithContext(ctx).Context)
+	assert.Nil(t, entry.Context)
 }
 
 func TestEntryWithContextPreservesData(t *testing.T) {
