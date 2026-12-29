@@ -8,8 +8,11 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sirupsen/logrus"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func formatJSONEntry(t *testing.T, formatter *logrus.JSONFormatter, fields logrus.Fields) map[string]any {
@@ -365,57 +368,61 @@ func TestFieldClashWithCaller(t *testing.T) {
 	}
 }
 
-func TestJSONDisableTimestamp(t *testing.T) {
-	formatter := &logrus.JSONFormatter{
-		DisableTimestamp: true,
-	}
+// TestJSONTimestamp verifies that timestamps are included by default
+// and omitted when DisableTimestamp is set.
+func TestJSONTimestamp(t *testing.T) {
+	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
-	b, err := formatter.Format(logrus.WithField("level", "something"))
-	if err != nil {
-		t.Fatal("Unable to format entry: ", err)
-	}
-	s := string(b)
-	if strings.Contains(s, logrus.FieldKeyTime) {
-		t.Error("Did not prevent timestamp", s)
+	for _, disable := range []bool{false, true} {
+		t.Run(fmt.Sprintf("disabled=%t", disable), func(t *testing.T) {
+			formatter := &logrus.JSONFormatter{
+				DisableTimestamp: disable,
+			}
+
+			b, err := formatter.Format(&logrus.Entry{Time: ts})
+			require.NoError(t, err)
+
+			var fields map[string]any
+			require.NoError(t, json.Unmarshal(b, &fields))
+
+			if disable {
+				assert.NotContains(t, fields, logrus.FieldKeyTime)
+			} else {
+				assert.Equal(t, ts.Format(time.RFC3339), fields[logrus.FieldKeyTime])
+			}
+		})
 	}
 }
 
-func TestJSONEnableTimestamp(t *testing.T) {
-	formatter := &logrus.JSONFormatter{}
-
-	b, err := formatter.Format(logrus.WithField("level", "something"))
-	if err != nil {
-		t.Fatal("Unable to format entry: ", err)
+// TestJSONHTMLEscape verifies that HTML characters are escaped by default
+// and preserved when DisableHTMLEscape is set.
+func TestJSONHTMLEscape(t *testing.T) {
+	tests := []struct {
+		doc     string
+		disable bool
+		want    string
+	}{
+		{
+			doc:  "enabled",
+			want: `\u0026 \u003c \u003e`,
+		},
+		{
+			doc:     "disabled",
+			disable: true,
+			want:    "& < >",
+		},
 	}
-	s := string(b)
-	if !strings.Contains(s, logrus.FieldKeyTime) {
-		t.Error("Timestamp not present", s)
-	}
-}
 
-func TestJSONDisableHTMLEscape(t *testing.T) {
-	formatter := &logrus.JSONFormatter{DisableHTMLEscape: true}
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			formatter := &logrus.JSONFormatter{
+				DisableHTMLEscape: tc.disable,
+			}
 
-	b, err := formatter.Format(&logrus.Entry{Message: "& < >"})
-	if err != nil {
-		t.Fatal("Unable to format entry: ", err)
-	}
-	s := string(b)
-	if !strings.Contains(s, "& < >") {
-		t.Error("Message should not be HTML escaped", s)
-	}
-}
-
-func TestJSONEnableHTMLEscape(t *testing.T) {
-	formatter := &logrus.JSONFormatter{}
-
-	b, err := formatter.Format(&logrus.Entry{Message: "& < >"})
-	if err != nil {
-		t.Fatal("Unable to format entry: ", err)
-	}
-	s := string(b)
-	if !strings.Contains(s, `\u0026 \u003c \u003e`) {
-		t.Error("Message should be HTML escaped", s)
+			b, err := formatter.Format(&logrus.Entry{Message: "& < >"})
+			require.NoError(t, err)
+			assert.Contains(t, string(b), tc.want)
+		})
 	}
 }
 
