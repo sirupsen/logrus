@@ -461,3 +461,81 @@ func TestJSONFormatterCallerFieldClash(t *testing.T) {
 		t.Errorf(`Expected "fields.file"="userfile": %v`, data)
 	}
 }
+
+type panicJSONMarshaler struct{}
+
+func (panicJSONMarshaler) MarshalJSON() ([]byte, error) { panic("boom") }
+
+type panicTextMarshaler struct{}
+
+func (panicTextMarshaler) MarshalText() ([]byte, error) { panic("boom") }
+
+type nestedPanicMarshaler struct {
+	Inner panicJSONMarshaler `json:"inner"`
+}
+
+// TestJSONFormatterPanickingMarshaler verifies that a field value whose
+// MarshalJSON or MarshalText method panics does not take down the logging
+// call: Format returns an error, like it does for values encoding/json
+// rejects (for example cyclic values), and the formatter stays usable.
+func TestJSONFormatterPanickingMarshaler(t *testing.T) {
+	formatter := &logrus.JSONFormatter{DisableTimestamp: true}
+
+	tests := []struct {
+		doc   string
+		value any
+	}{
+		{"panicking MarshalJSON", panicJSONMarshaler{}},
+		{"panicking MarshalText", panicTextMarshaler{}},
+		{"nested panicking MarshalJSON", nestedPanicMarshaler{}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			entry := &logrus.Entry{
+				Logger: logrus.New(),
+				Data:   logrus.Fields{"v": tc.value},
+			}
+			out, err := formatter.Format(entry)
+			if err == nil {
+				t.Fatalf("Expected Format to return an error, got output %q", out)
+			}
+			if !strings.Contains(err.Error(), "marshaler panicked") {
+				t.Errorf("Expected error to mention the marshaler panic, got %v", err)
+			}
+			if out != nil {
+				t.Errorf("Expected no output on error, got %q", out)
+			}
+		})
+	}
+
+	t.Run("formatter stays usable", func(t *testing.T) {
+		entry := &logrus.Entry{
+			Logger: logrus.New(),
+			Data:   logrus.Fields{"v": "ok"},
+		}
+		out, err := formatter.Format(entry)
+		if err != nil {
+			t.Fatalf("Expected Format to succeed after a marshaler panic, got %v", err)
+		}
+		var data map[string]any
+		if err := json.Unmarshal(out, &data); err != nil {
+			t.Fatalf("Unable to unmarshal formatted entry: %v", err)
+		}
+		if v := data["v"]; v != "ok" {
+			t.Errorf(`Expected "v"="ok", got %v`, data)
+		}
+	})
+
+	t.Run("logging call does not panic", func(t *testing.T) {
+		var buf bytes.Buffer
+		logger := logrus.New()
+		logger.SetOutput(&buf)
+		logger.SetFormatter(&logrus.JSONFormatter{DisableTimestamp: true})
+
+		logger.WithField("v", panicJSONMarshaler{}).Info("test")
+
+		if buf.Len() != 0 {
+			t.Errorf("Expected no output for the dropped entry, got %q", buf.String())
+		}
+	})
+}

@@ -129,9 +129,25 @@ func (f *JSONFormatter) Format(entry *Entry) ([]byte, error) {
 	if f.PrettyPrint {
 		encoder.SetIndent("", "  ")
 	}
-	if err := encoder.Encode(data); err != nil {
-		return nil, fmt.Errorf("failed to marshal fields to JSON, %w", err)
+	if err := encodeJSON(encoder, data); err != nil {
+		return nil, err
 	}
 
 	return b.Bytes(), nil
+}
+
+// encodeJSON renders data as JSON, turning a panic from a field value's
+// MarshalJSON or MarshalText method into an error instead of taking down
+// the logging call. Like the encoding error above, the caller reports the
+// failure and drops the entry; the buffer is reset by the caller.
+func encodeJSON(encoder *json.Encoder, data Fields) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("failed to marshal fields to JSON, marshaler panicked: %v", r)
+		}
+	}()
+	if err := encoder.Encode(data); err != nil {
+		return fmt.Errorf("failed to marshal fields to JSON, %w", err)
+	}
+	return nil
 }
