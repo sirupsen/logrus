@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
-	"strings"
 	"testing"
+	"time"
 
 	"github.com/sirupsen/logrus"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func formatJSONEntry(t *testing.T, formatter *logrus.JSONFormatter, fields logrus.Fields) map[string]any {
@@ -47,85 +49,6 @@ func TestErrorNotLostOnFieldNotNamedError(t *testing.T) {
 
 	if entry["omg"] != "wild walrus" {
 		t.Fatal("Error field not set")
-	}
-}
-
-func TestFieldClashWithTime(t *testing.T) {
-	entry := formatJSONEntry(t, &logrus.JSONFormatter{}, logrus.Fields{
-		"time": "right now!",
-	})
-
-	if entry["fields.time"] != "right now!" {
-		t.Fatal("fields.time not set to original time field")
-	}
-
-	timeVal, ok := entry["time"].(string)
-	if !ok || timeVal == "" || timeVal == "right now!" {
-		t.Fatal("time field not set to Entry time")
-	}
-}
-
-func TestFieldClashWithMsg(t *testing.T) {
-	entry := formatJSONEntry(t, &logrus.JSONFormatter{}, logrus.Fields{
-		"msg": "something",
-	})
-
-	if entry["fields.msg"] != "something" {
-		t.Fatal("fields.msg not set to original msg field")
-	}
-}
-
-func TestFieldClashWithLevel(t *testing.T) {
-	entry := formatJSONEntry(t, &logrus.JSONFormatter{}, logrus.Fields{
-		"level": "something",
-	})
-
-	if entry["fields.level"] != "something" {
-		t.Fatal("fields.level not set to original level field")
-	}
-}
-
-func TestFieldClashWithRemappedFields(t *testing.T) {
-	formatter := &logrus.JSONFormatter{
-		FieldMap: logrus.FieldMap{
-			logrus.FieldKeyTime:  "@timestamp",
-			logrus.FieldKeyLevel: "@level",
-			logrus.FieldKeyMsg:   "@message",
-		},
-	}
-	entry := formatJSONEntry(t, formatter, logrus.Fields{
-		"@timestamp": "@timestamp",
-		"@level":     "@level",
-		"@message":   "@message",
-		"timestamp":  "timestamp",
-		"level":      "level",
-		"msg":        "msg",
-	})
-
-	for _, field := range []string{"timestamp", "level", "msg"} {
-		if entry[field] != field {
-			t.Errorf("Expected field %v to be untouched; got %v", field, entry[field])
-		}
-
-		remappedKey := fmt.Sprintf("fields.%s", field)
-		if remapped, ok := entry[remappedKey]; ok {
-			t.Errorf("Expected %s to be empty; got %v", remappedKey, remapped)
-		}
-	}
-
-	for _, field := range []string{"@timestamp", "@level", "@message"} {
-		if entry[field] == field {
-			t.Errorf("Expected field %v to be mapped to an Entry value", field)
-		}
-
-		remappedKey := fmt.Sprintf("fields.%s", field)
-		if remapped, ok := entry[remappedKey]; ok {
-			if remapped != field {
-				t.Errorf("Expected field %v to be copied to %s; got %v", field, remappedKey, remapped)
-			}
-		} else {
-			t.Errorf("Expected field %v to be copied to %s; was absent", field, remappedKey)
-		}
 	}
 }
 
@@ -263,159 +186,319 @@ func TestJSONEntryEndsWithNewline(t *testing.T) {
 	}
 }
 
-func TestJSONMessageKey(t *testing.T) {
-	formatter := &logrus.JSONFormatter{
-		FieldMap: logrus.FieldMap{
-			logrus.FieldKeyMsg: "message",
+// TestJSONFieldMap verifies that built-in fields can be renamed without
+// changing their values or retaining their original keys.
+func TestJSONFieldMap(t *testing.T) {
+	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	entry := &logrus.Entry{
+		Message: "oh hai",
+		Level:   logrus.InfoLevel,
+		Time:    ts,
+	}
+
+	tests := []struct {
+		fieldMap logrus.FieldMap
+		want     string
+	}{
+		{
+			fieldMap: logrus.FieldMap{logrus.FieldKeyMsg: "message"},
+			want:     entry.Message,
+		},
+		{
+			fieldMap: logrus.FieldMap{logrus.FieldKeyLevel: "somelevel"},
+			want:     entry.Level.String(),
+		},
+		{
+			fieldMap: logrus.FieldMap{logrus.FieldKeyTime: "timeywimey"},
+			want:     ts.Format(time.RFC3339),
 		},
 	}
 
-	b, err := formatter.Format(&logrus.Entry{Message: "oh hai"})
-	if err != nil {
-		t.Fatal("Unable to format entry: ", err)
-	}
-	s := string(b)
-	if !strings.Contains(s, `"message":"oh hai"`) {
-		t.Fatal("Expected JSON to format message key")
+	for _, tc := range tests {
+		for key, name := range tc.fieldMap {
+			t.Run(string(key), func(t *testing.T) {
+				formatter := &logrus.JSONFormatter{
+					FieldMap: tc.fieldMap,
+				}
+
+				b, err := formatter.Format(entry)
+				require.NoError(t, err)
+
+				var fields map[string]any
+				require.NoError(t, json.Unmarshal(b, &fields))
+				assert.Equal(t, tc.want, fields[name])
+				assert.NotContains(t, fields, string(key))
+			})
+		}
 	}
 }
 
-func TestJSONLevelKey(t *testing.T) {
-	formatter := &logrus.JSONFormatter{
-		FieldMap: logrus.FieldMap{
-			logrus.FieldKeyLevel: "somelevel",
+// TestJSONFieldClashes verifies that user fields conflicting with
+// built-in fields are prefixed without losing their values.
+func TestJSONFieldClashes(t *testing.T) {
+	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+	tests := []struct {
+		doc       string
+		formatter logrus.JSONFormatter
+		fields    logrus.Fields
+		want      map[string]any
+	}{
+		{
+			doc: "default keys",
+			fields: logrus.Fields{
+				"time":         "user time",
+				"msg":          "user message",
+				"level":        "user level",
+				"logrus_error": "user error",
+				"other":        "untouched",
+			},
+			want: map[string]any{
+				"time":                ts.Format(time.RFC3339),
+				"msg":                 "oh hai",
+				"level":               "info",
+				"fields.time":         "user time",
+				"fields.msg":          "user message",
+				"fields.level":        "user level",
+				"fields.logrus_error": "user error",
+				"other":               "untouched",
+			},
+		},
+		{
+			doc: "remapped keys",
+			formatter: logrus.JSONFormatter{
+				FieldMap: logrus.FieldMap{
+					logrus.FieldKeyTime:        "@timestamp",
+					logrus.FieldKeyMsg:         "@message",
+					logrus.FieldKeyLevel:       "@level",
+					logrus.FieldKeyLogrusError: "@error",
+				},
+			},
+			fields: logrus.Fields{
+				"@timestamp":   "user time",
+				"@message":     "user message",
+				"@level":       "user level",
+				"@error":       "user error",
+				"time":         "time",
+				"msg":          "msg",
+				"level":        "level",
+				"logrus_error": "logrus_error",
+			},
+			want: map[string]any{
+				"@timestamp":        ts.Format(time.RFC3339),
+				"@message":          "oh hai",
+				"@level":            "info",
+				"fields.@timestamp": "user time",
+				"fields.@message":   "user message",
+				"fields.@level":     "user level",
+				"fields.@error":     "user error",
+				"time":              "time",
+				"msg":               "msg",
+				"level":             "level",
+				"logrus_error":      "logrus_error",
+			},
+		},
+		{
+			doc: "timestamp disabled",
+			formatter: logrus.JSONFormatter{
+				DisableTimestamp: true,
+			},
+			fields: logrus.Fields{
+				"time": "user time",
+			},
+			want: map[string]any{
+				"msg":         "oh hai",
+				"level":       "info",
+				"fields.time": "user time",
+			},
 		},
 	}
 
-	b, err := formatter.Format(logrus.WithField("level", "something"))
-	if err != nil {
-		t.Fatal("Unable to format entry: ", err)
-	}
-	s := string(b)
-	if !strings.Contains(s, "somelevel") {
-		t.Fatal("Expected JSON to format level key")
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			b, err := tc.formatter.Format(&logrus.Entry{
+				Data:    tc.fields,
+				Message: "oh hai",
+				Level:   logrus.InfoLevel,
+				Time:    ts,
+			})
+			require.NoError(t, err)
+
+			var fields map[string]any
+			require.NoError(t, json.Unmarshal(b, &fields))
+			assert.Equal(t, tc.want, fields)
+		})
 	}
 }
 
-func TestJSONTimeKey(t *testing.T) {
-	formatter := &logrus.JSONFormatter{
-		FieldMap: logrus.FieldMap{
-			logrus.FieldKeyTime: "timeywimey",
+// TestJSONCallerFieldClashes verifies that user fields conflicting with
+// caller fields are prefixed when caller information is available, even
+// if [JSONFormatter.CallerPrettyfier] suppresses the built-in fields.
+// Without caller information, user fields retain their original keys.
+func TestJSONCallerFieldClashes(t *testing.T) {
+	caller := &runtime.Frame{
+		Function: "pkg.Fn",
+		File:     "f.go",
+		Line:     10,
+	}
+
+	tests := []struct {
+		doc       string
+		caller    *runtime.Frame
+		formatter logrus.JSONFormatter
+		fields    logrus.Fields
+		want      map[string]any
+	}{
+		{
+			doc: "without caller",
+			fields: logrus.Fields{
+				"func": "userfunc",
+				"file": "userfile",
+			},
+			want: map[string]any{
+				"msg":   "oh hai",
+				"level": "info",
+				"func":  "userfunc",
+				"file":  "userfile",
+			},
+		},
+		{
+			doc:    "with caller",
+			caller: caller,
+			fields: logrus.Fields{
+				"func": "userfunc",
+				"file": "userfile",
+			},
+			want: map[string]any{
+				"msg":         "oh hai",
+				"level":       "info",
+				"func":        "pkg.Fn",
+				"file":        "f.go:10",
+				"fields.func": "userfunc",
+				"fields.file": "userfile",
+			},
+		},
+		{
+			doc:    "caller suppressed",
+			caller: caller,
+			formatter: logrus.JSONFormatter{
+				CallerPrettyfier: func(*runtime.Frame) (string, string) {
+					return "", ""
+				},
+			},
+			fields: logrus.Fields{
+				"func": "userfunc",
+				"file": "userfile",
+			},
+			want: map[string]any{
+				"msg":         "oh hai",
+				"level":       "info",
+				"fields.func": "userfunc",
+				"fields.file": "userfile",
+			},
+		},
+		{
+			doc:    "remapped caller keys",
+			caller: caller,
+			formatter: logrus.JSONFormatter{
+				FieldMap: logrus.FieldMap{
+					logrus.FieldKeyFunc: "@func",
+					logrus.FieldKeyFile: "@file",
+				},
+			},
+			fields: logrus.Fields{
+				"func":  "userfunc",
+				"file":  "userfile",
+				"@func": "remapped userfunc",
+				"@file": "remapped userfile",
+			},
+			want: map[string]any{
+				"msg":          "oh hai",
+				"level":        "info",
+				"@func":        "pkg.Fn",
+				"@file":        "f.go:10",
+				"func":         "userfunc",
+				"file":         "userfile",
+				"fields.@func": "remapped userfunc",
+				"fields.@file": "remapped userfile",
+			},
 		},
 	}
 
-	b, err := formatter.Format(logrus.WithField("level", "something"))
-	if err != nil {
-		t.Fatal("Unable to format entry: ", err)
-	}
-	s := string(b)
-	if !strings.Contains(s, "timeywimey") {
-		t.Fatal("Expected JSON to format time key")
-	}
-}
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			tc.formatter.DisableTimestamp = true
 
-func TestFieldDoesNotClashWithCaller(t *testing.T) {
-	var buf bytes.Buffer
+			b, err := tc.formatter.Format(&logrus.Entry{
+				Message: "oh hai",
+				Level:   logrus.InfoLevel,
+				Caller:  tc.caller,
+				Data:    tc.fields,
+			})
+			require.NoError(t, err)
 
-	logger := logrus.New()
-	logger.SetOutput(&buf)
-	logger.SetFormatter(&logrus.JSONFormatter{})
-	logger.SetReportCaller(false)
-
-	logger.WithField("func", "howdy pardner").Info("")
-
-	var entry map[string]any
-	if err := json.Unmarshal(buf.Bytes(), &entry); err != nil {
-		t.Fatal("Unable to unmarshal formatted entry: ", err)
-	}
-
-	if entry["func"] != "howdy pardner" {
-		t.Fatal("func field replaced when ReportCaller=false")
+			var fields map[string]any
+			require.NoError(t, json.Unmarshal(b, &fields))
+			assert.Equal(t, tc.want, fields)
+		})
 	}
 }
 
-func TestFieldClashWithCaller(t *testing.T) {
-	formatter := &logrus.JSONFormatter{}
+// TestJSONTimestamp verifies that timestamps are included by default
+// and omitted when DisableTimestamp is set.
+func TestJSONTimestamp(t *testing.T) {
+	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
-	b, err := formatter.Format(&logrus.Entry{
-		Data: logrus.Fields{
-			"func": "howdy pardner",
+	for _, disable := range []bool{false, true} {
+		t.Run(fmt.Sprintf("disabled=%t", disable), func(t *testing.T) {
+			formatter := &logrus.JSONFormatter{
+				DisableTimestamp: disable,
+			}
+
+			b, err := formatter.Format(&logrus.Entry{Time: ts})
+			require.NoError(t, err)
+
+			var fields map[string]any
+			require.NoError(t, json.Unmarshal(b, &fields))
+
+			if disable {
+				assert.NotContains(t, fields, logrus.FieldKeyTime)
+			} else {
+				assert.Equal(t, ts.Format(time.RFC3339), fields[logrus.FieldKeyTime])
+			}
+		})
+	}
+}
+
+// TestJSONHTMLEscape verifies that HTML characters are escaped by default
+// and preserved when DisableHTMLEscape is set.
+func TestJSONHTMLEscape(t *testing.T) {
+	tests := []struct {
+		doc     string
+		disable bool
+		want    string
+	}{
+		{
+			doc:  "enabled",
+			want: `\u0026 \u003c \u003e`,
 		},
-		Caller: &runtime.Frame{
-			Function: "somefunc",
+		{
+			doc:     "disabled",
+			disable: true,
+			want:    "& < >",
 		},
-	})
-	if err != nil {
-		t.Fatal("Unable to format entry: ", err)
 	}
 
-	entry := make(map[string]any)
-	if err := json.Unmarshal(b, &entry); err != nil {
-		t.Fatal("Unable to unmarshal formatted entry: ", err)
-	}
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			formatter := &logrus.JSONFormatter{
+				DisableHTMLEscape: tc.disable,
+			}
 
-	if entry["fields.func"] != "howdy pardner" {
-		t.Fatalf("fields.func not set to original func field when ReportCaller=true (got '%s')",
-			entry["fields.func"])
-	}
-
-	if entry["func"] != "somefunc" {
-		t.Fatalf("func not set as expected when ReportCaller=true (got '%s')",
-			entry["func"])
-	}
-}
-
-func TestJSONDisableTimestamp(t *testing.T) {
-	formatter := &logrus.JSONFormatter{
-		DisableTimestamp: true,
-	}
-
-	b, err := formatter.Format(logrus.WithField("level", "something"))
-	if err != nil {
-		t.Fatal("Unable to format entry: ", err)
-	}
-	s := string(b)
-	if strings.Contains(s, logrus.FieldKeyTime) {
-		t.Error("Did not prevent timestamp", s)
-	}
-}
-
-func TestJSONEnableTimestamp(t *testing.T) {
-	formatter := &logrus.JSONFormatter{}
-
-	b, err := formatter.Format(logrus.WithField("level", "something"))
-	if err != nil {
-		t.Fatal("Unable to format entry: ", err)
-	}
-	s := string(b)
-	if !strings.Contains(s, logrus.FieldKeyTime) {
-		t.Error("Timestamp not present", s)
-	}
-}
-
-func TestJSONDisableHTMLEscape(t *testing.T) {
-	formatter := &logrus.JSONFormatter{DisableHTMLEscape: true}
-
-	b, err := formatter.Format(&logrus.Entry{Message: "& < >"})
-	if err != nil {
-		t.Fatal("Unable to format entry: ", err)
-	}
-	s := string(b)
-	if !strings.Contains(s, "& < >") {
-		t.Error("Message should not be HTML escaped", s)
-	}
-}
-
-func TestJSONEnableHTMLEscape(t *testing.T) {
-	formatter := &logrus.JSONFormatter{}
-
-	b, err := formatter.Format(&logrus.Entry{Message: "& < >"})
-	if err != nil {
-		t.Fatal("Unable to format entry: ", err)
-	}
-	s := string(b)
-	if !strings.Contains(s, `\u0026 \u003c \u003e`) {
-		t.Error("Message should be HTML escaped", s)
+			b, err := formatter.Format(&logrus.Entry{Message: "& < >"})
+			require.NoError(t, err)
+			assert.Contains(t, string(b), tc.want)
+		})
 	}
 }
 
