@@ -132,6 +132,22 @@ func TestLoggerLogPanicLevelDoesNotPanic(t *testing.T) {
 	}
 }
 
+// TestLoggerIsLevelEnabled verifies that the configured level and all
+// more severe levels are enabled.
+func TestLoggerIsLevelEnabled(t *testing.T) {
+	log := logrus.New()
+	for i, configured := range logrus.AllLevels {
+		t.Run(configured.String(), func(t *testing.T) {
+			log.SetLevel(configured)
+			for j, level := range logrus.AllLevels {
+				// AllLevels is ordered from most to least severe.
+				want := j <= i
+				assert.Equal(t, want, log.IsLevelEnabled(level), "configured level %s, tested level %s", configured, level)
+			}
+		})
+	}
+}
+
 func TestLoggerPooledEntryDataIsReset(t *testing.T) {
 	logger, hook := test.NewNullLogger()
 
