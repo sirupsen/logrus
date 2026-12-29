@@ -1,11 +1,9 @@
-// TinyGo doesn't implement b.SetParallelism.
-//go:build !tinygo
-
 package logrus_test
 
 import (
 	"io"
 	"os"
+	"runtime"
 	"testing"
 
 	"github.com/sirupsen/logrus"
@@ -30,6 +28,9 @@ func BenchmarkDummyLoggerNoLock(b *testing.B) {
 }
 
 func doLoggerBenchmark(b *testing.B, out *os.File, formatter logrus.Formatter, fields logrus.Fields) {
+	if runtime.Compiler == "tinygo" {
+		b.Skip("TinyGo's testing.B.RunParallel is a no-op")
+	}
 	logger := logrus.Logger{
 		Out:       out,
 		Level:     logrus.InfoLevel,
@@ -45,6 +46,9 @@ func doLoggerBenchmark(b *testing.B, out *os.File, formatter logrus.Formatter, f
 }
 
 func doLoggerBenchmarkNoLock(b *testing.B, out *os.File, formatter logrus.Formatter, fields logrus.Fields) {
+	if runtime.Compiler == "tinygo" {
+		b.Skip("TinyGo's testing.B.RunParallel is a no-op")
+	}
 	logger := logrus.Logger{
 		Out:       out,
 		Level:     logrus.InfoLevel,
@@ -98,6 +102,9 @@ func BenchmarkLoggerTextFormatter(b *testing.B) {
 }
 
 func doLoggerBenchmarkWithFormatter(b *testing.B, f logrus.Formatter) {
+	if runtime.Compiler == "tinygo" {
+		b.Skip("TinyGo's testing.B.RunParallel is a no-op")
+	}
 	b.SetParallelism(100)
 	logger := logrus.New()
 	logger.SetFormatter(f)
