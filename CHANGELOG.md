@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.10.3
+
+Fixes:
+
+  * Fix a regression introduced in v1.10.0 where `TextFormatter` did not
+    honor `fmt.Formatter` precedence over `error` and `fmt.Stringer`.
+
+Changed:
+
+  * Reduce allocations when formatting field values without a dedicated
+    fast path in `TextFormatter`.
+
 ## 1.10.2
 
 Changed:
