@@ -1,62 +1,132 @@
 package logrus_test
 
 import (
-	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 )
 
-func TestLevelJsonEncoding(t *testing.T) {
-	type X struct {
-		Level logrus.Level
-	}
-
-	var x X
-	x.Level = logrus.WarnLevel
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	require.NoError(t, enc.Encode(x))
-	dec := json.NewDecoder(&buf)
-	var y X
-	require.NoError(t, dec.Decode(&y))
+var levelTests = []struct {
+	name  string
+	level logrus.Level
+}{
+	{name: "panic", level: logrus.PanicLevel},
+	{name: "fatal", level: logrus.FatalLevel},
+	{name: "error", level: logrus.ErrorLevel},
+	{name: "warning", level: logrus.WarnLevel},
+	{name: "info", level: logrus.InfoLevel},
+	{name: "debug", level: logrus.DebugLevel},
+	{name: "trace", level: logrus.TraceLevel},
 }
 
-func TestLevelUnmarshalText(t *testing.T) {
-	var u logrus.Level
-	for _, level := range logrus.AllLevels {
-		t.Run(level.String(), func(t *testing.T) {
-			require.NoError(t, u.UnmarshalText([]byte(level.String())))
-			require.Equal(t, level, u)
+// TestAllLevels verifies that the test table covers all supported levels.
+func TestAllLevels(t *testing.T) {
+	levels := make([]logrus.Level, 0, len(levelTests))
+	for _, tc := range levelTests {
+		levels = append(levels, tc.level)
+	}
+	require.ElementsMatch(t, logrus.AllLevels, levels)
+}
+
+// TestLevelJSONEncoding verifies that levels are encoded as their
+// canonical names rather than their numeric values.
+func TestLevelJSONEncoding(t *testing.T) {
+	for _, tc := range levelTests {
+		t.Run(tc.name, func(t *testing.T) {
+			b, err := json.Marshal(tc.level)
+			require.NoError(t, err)
+			require.JSONEq(t, `"`+tc.name+`"`, string(b))
+
+			var level logrus.Level
+			require.NoError(t, json.Unmarshal(b, &level))
+			require.Equal(t, tc.level, level)
 		})
 	}
+}
+
+func TestLevelString(t *testing.T) {
+	for _, tc := range levelTests {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.name, tc.level.String())
+		})
+	}
+
 	t.Run("invalid", func(t *testing.T) {
-		require.Error(t, u.UnmarshalText([]byte("invalid")))
+		require.Equal(t, "unknown", logrus.Level(32000).String())
+	})
+}
+
+// TestLevelUnmarshalText verifies that unmarshaling accepts the same
+// level names as ParseLevel and leaves the receiver unchanged on error.
+func TestLevelUnmarshalText(t *testing.T) {
+	for _, tc := range levelTests {
+		for _, name := range []string{tc.name, strings.ToUpper(tc.name)} {
+			t.Run(name, func(t *testing.T) {
+				var level logrus.Level
+				require.NoError(t, level.UnmarshalText([]byte(name)))
+				require.Equal(t, tc.level, level)
+			})
+		}
+	}
+
+	for _, name := range []string{"warn", "WARN"} {
+		t.Run(name, func(t *testing.T) {
+			var level logrus.Level
+			require.NoError(t, level.UnmarshalText([]byte(name)))
+			require.Equal(t, logrus.WarnLevel, level)
+		})
+	}
+
+	t.Run("invalid", func(t *testing.T) {
+		level := logrus.InfoLevel
+		err := level.UnmarshalText([]byte("invalid"))
+		require.EqualError(t, err, `not a valid logrus Level: "invalid"`)
+		require.Equal(t, logrus.InfoLevel, level)
 	})
 }
 
 func TestLevelMarshalText(t *testing.T) {
-	levelStrings := []string{
-		"panic",
-		"fatal",
-		"error",
-		"warning",
-		"info",
-		"debug",
-		"trace",
-	}
-	for idx, val := range logrus.AllLevels {
-		level := val
-		t.Run(level.String(), func(t *testing.T) {
-			var cmp logrus.Level
-			b, err := level.MarshalText()
+	for _, tc := range levelTests {
+		t.Run(tc.name, func(t *testing.T) {
+			b, err := tc.level.MarshalText()
 			require.NoError(t, err)
-			require.Equal(t, levelStrings[idx], string(b))
-			err = cmp.UnmarshalText(b)
-			require.NoError(t, err)
-			require.Equal(t, level, cmp)
+			require.Equal(t, tc.name, string(b))
 		})
 	}
+
+	t.Run("invalid", func(t *testing.T) {
+		b, err := logrus.Level(32000).MarshalText()
+		require.EqualError(t, err, "not a valid logrus level 32000")
+		require.Nil(t, b)
+	})
+}
+
+// TestParseLevel verifies that level names are case-insensitive
+// and that both "warn" and "warning" are accepted.
+func TestParseLevel(t *testing.T) {
+	for _, tc := range levelTests {
+		for _, name := range []string{tc.name, strings.ToUpper(tc.name)} {
+			t.Run(name, func(t *testing.T) {
+				level, err := logrus.ParseLevel(name)
+				require.NoError(t, err)
+				require.Equal(t, tc.level, level)
+			})
+		}
+	}
+
+	for _, name := range []string{"warn", "WARN"} {
+		t.Run(name, func(t *testing.T) {
+			level, err := logrus.ParseLevel(name)
+			require.NoError(t, err)
+			require.Equal(t, logrus.WarnLevel, level)
+		})
+	}
+
+	t.Run("invalid", func(t *testing.T) {
+		_, err := logrus.ParseLevel("invalid")
+		require.EqualError(t, err, `not a valid logrus Level: "invalid"`)
+	})
 }
