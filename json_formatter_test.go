@@ -52,85 +52,6 @@ func TestErrorNotLostOnFieldNotNamedError(t *testing.T) {
 	}
 }
 
-func TestFieldClashWithTime(t *testing.T) {
-	entry := formatJSONEntry(t, &logrus.JSONFormatter{}, logrus.Fields{
-		"time": "right now!",
-	})
-
-	if entry["fields.time"] != "right now!" {
-		t.Fatal("fields.time not set to original time field")
-	}
-
-	timeVal, ok := entry["time"].(string)
-	if !ok || timeVal == "" || timeVal == "right now!" {
-		t.Fatal("time field not set to Entry time")
-	}
-}
-
-func TestFieldClashWithMsg(t *testing.T) {
-	entry := formatJSONEntry(t, &logrus.JSONFormatter{}, logrus.Fields{
-		"msg": "something",
-	})
-
-	if entry["fields.msg"] != "something" {
-		t.Fatal("fields.msg not set to original msg field")
-	}
-}
-
-func TestFieldClashWithLevel(t *testing.T) {
-	entry := formatJSONEntry(t, &logrus.JSONFormatter{}, logrus.Fields{
-		"level": "something",
-	})
-
-	if entry["fields.level"] != "something" {
-		t.Fatal("fields.level not set to original level field")
-	}
-}
-
-func TestFieldClashWithRemappedFields(t *testing.T) {
-	formatter := &logrus.JSONFormatter{
-		FieldMap: logrus.FieldMap{
-			logrus.FieldKeyTime:  "@timestamp",
-			logrus.FieldKeyLevel: "@level",
-			logrus.FieldKeyMsg:   "@message",
-		},
-	}
-	entry := formatJSONEntry(t, formatter, logrus.Fields{
-		"@timestamp": "@timestamp",
-		"@level":     "@level",
-		"@message":   "@message",
-		"timestamp":  "timestamp",
-		"level":      "level",
-		"msg":        "msg",
-	})
-
-	for _, field := range []string{"timestamp", "level", "msg"} {
-		if entry[field] != field {
-			t.Errorf("Expected field %v to be untouched; got %v", field, entry[field])
-		}
-
-		remappedKey := fmt.Sprintf("fields.%s", field)
-		if remapped, ok := entry[remappedKey]; ok {
-			t.Errorf("Expected %s to be empty; got %v", remappedKey, remapped)
-		}
-	}
-
-	for _, field := range []string{"@timestamp", "@level", "@message"} {
-		if entry[field] == field {
-			t.Errorf("Expected field %v to be mapped to an Entry value", field)
-		}
-
-		remappedKey := fmt.Sprintf("fields.%s", field)
-		if remapped, ok := entry[remappedKey]; ok {
-			if remapped != field {
-				t.Errorf("Expected field %v to be copied to %s; got %v", field, remappedKey, remapped)
-			}
-		} else {
-			t.Errorf("Expected field %v to be copied to %s; was absent", field, remappedKey)
-		}
-	}
-}
-
 func TestFieldsInNestedDictionary(t *testing.T) {
 	var buf bytes.Buffer
 
@@ -312,54 +233,214 @@ func TestJSONFieldMap(t *testing.T) {
 	}
 }
 
-func TestFieldDoesNotClashWithCaller(t *testing.T) {
-	var buf bytes.Buffer
+// TestJSONFieldClashes verifies that user fields conflicting with
+// built-in fields are prefixed without losing their values.
+func TestJSONFieldClashes(t *testing.T) {
+	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
-	logger := logrus.New()
-	logger.SetOutput(&buf)
-	logger.SetFormatter(&logrus.JSONFormatter{})
-	logger.SetReportCaller(false)
-
-	logger.WithField("func", "howdy pardner").Info("")
-
-	var entry map[string]any
-	if err := json.Unmarshal(buf.Bytes(), &entry); err != nil {
-		t.Fatal("Unable to unmarshal formatted entry: ", err)
+	tests := []struct {
+		doc       string
+		formatter logrus.JSONFormatter
+		fields    logrus.Fields
+		want      map[string]any
+	}{
+		{
+			doc: "default keys",
+			fields: logrus.Fields{
+				"time":         "user time",
+				"msg":          "user message",
+				"level":        "user level",
+				"logrus_error": "user error",
+				"other":        "untouched",
+			},
+			want: map[string]any{
+				"time":                ts.Format(time.RFC3339),
+				"msg":                 "oh hai",
+				"level":               "info",
+				"fields.time":         "user time",
+				"fields.msg":          "user message",
+				"fields.level":        "user level",
+				"fields.logrus_error": "user error",
+				"other":               "untouched",
+			},
+		},
+		{
+			doc: "remapped keys",
+			formatter: logrus.JSONFormatter{
+				FieldMap: logrus.FieldMap{
+					logrus.FieldKeyTime:        "@timestamp",
+					logrus.FieldKeyMsg:         "@message",
+					logrus.FieldKeyLevel:       "@level",
+					logrus.FieldKeyLogrusError: "@error",
+				},
+			},
+			fields: logrus.Fields{
+				"@timestamp":   "user time",
+				"@message":     "user message",
+				"@level":       "user level",
+				"@error":       "user error",
+				"time":         "time",
+				"msg":          "msg",
+				"level":        "level",
+				"logrus_error": "logrus_error",
+			},
+			want: map[string]any{
+				"@timestamp":        ts.Format(time.RFC3339),
+				"@message":          "oh hai",
+				"@level":            "info",
+				"fields.@timestamp": "user time",
+				"fields.@message":   "user message",
+				"fields.@level":     "user level",
+				"fields.@error":     "user error",
+				"time":              "time",
+				"msg":               "msg",
+				"level":             "level",
+				"logrus_error":      "logrus_error",
+			},
+		},
+		{
+			doc: "timestamp disabled",
+			formatter: logrus.JSONFormatter{
+				DisableTimestamp: true,
+			},
+			fields: logrus.Fields{
+				"time": "user time",
+			},
+			want: map[string]any{
+				"msg":         "oh hai",
+				"level":       "info",
+				"fields.time": "user time",
+			},
+		},
 	}
 
-	if entry["func"] != "howdy pardner" {
-		t.Fatal("func field replaced when ReportCaller=false")
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			b, err := tc.formatter.Format(&logrus.Entry{
+				Data:    tc.fields,
+				Message: "oh hai",
+				Level:   logrus.InfoLevel,
+				Time:    ts,
+			})
+			require.NoError(t, err)
+
+			var fields map[string]any
+			require.NoError(t, json.Unmarshal(b, &fields))
+			assert.Equal(t, tc.want, fields)
+		})
 	}
 }
 
-func TestFieldClashWithCaller(t *testing.T) {
-	formatter := &logrus.JSONFormatter{}
+// TestJSONCallerFieldClashes verifies that user fields conflicting with
+// caller fields are prefixed when caller information is available, even
+// if [JSONFormatter.CallerPrettyfier] suppresses the built-in fields.
+// Without caller information, user fields retain their original keys.
+func TestJSONCallerFieldClashes(t *testing.T) {
+	caller := &runtime.Frame{
+		Function: "pkg.Fn",
+		File:     "f.go",
+		Line:     10,
+	}
 
-	b, err := formatter.Format(&logrus.Entry{
-		Data: logrus.Fields{
-			"func": "howdy pardner",
+	tests := []struct {
+		doc       string
+		caller    *runtime.Frame
+		formatter logrus.JSONFormatter
+		fields    logrus.Fields
+		want      map[string]any
+	}{
+		{
+			doc: "without caller",
+			fields: logrus.Fields{
+				"func": "userfunc",
+				"file": "userfile",
+			},
+			want: map[string]any{
+				"msg":   "oh hai",
+				"level": "info",
+				"func":  "userfunc",
+				"file":  "userfile",
+			},
 		},
-		Caller: &runtime.Frame{
-			Function: "somefunc",
+		{
+			doc:    "with caller",
+			caller: caller,
+			fields: logrus.Fields{
+				"func": "userfunc",
+				"file": "userfile",
+			},
+			want: map[string]any{
+				"msg":         "oh hai",
+				"level":       "info",
+				"func":        "pkg.Fn",
+				"file":        "f.go:10",
+				"fields.func": "userfunc",
+				"fields.file": "userfile",
+			},
 		},
-	})
-	if err != nil {
-		t.Fatal("Unable to format entry: ", err)
+		{
+			doc:    "caller suppressed",
+			caller: caller,
+			formatter: logrus.JSONFormatter{
+				CallerPrettyfier: func(*runtime.Frame) (string, string) {
+					return "", ""
+				},
+			},
+			fields: logrus.Fields{
+				"func": "userfunc",
+				"file": "userfile",
+			},
+			want: map[string]any{
+				"msg":         "oh hai",
+				"level":       "info",
+				"fields.func": "userfunc",
+				"fields.file": "userfile",
+			},
+		},
+		{
+			doc:    "remapped caller keys",
+			caller: caller,
+			formatter: logrus.JSONFormatter{
+				FieldMap: logrus.FieldMap{
+					logrus.FieldKeyFunc: "@func",
+					logrus.FieldKeyFile: "@file",
+				},
+			},
+			fields: logrus.Fields{
+				"func":  "userfunc",
+				"file":  "userfile",
+				"@func": "remapped userfunc",
+				"@file": "remapped userfile",
+			},
+			want: map[string]any{
+				"msg":          "oh hai",
+				"level":        "info",
+				"@func":        "pkg.Fn",
+				"@file":        "f.go:10",
+				"func":         "userfunc",
+				"file":         "userfile",
+				"fields.@func": "remapped userfunc",
+				"fields.@file": "remapped userfile",
+			},
+		},
 	}
 
-	entry := make(map[string]any)
-	if err := json.Unmarshal(b, &entry); err != nil {
-		t.Fatal("Unable to unmarshal formatted entry: ", err)
-	}
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			tc.formatter.DisableTimestamp = true
 
-	if entry["fields.func"] != "howdy pardner" {
-		t.Fatalf("fields.func not set to original func field when ReportCaller=true (got '%s')",
-			entry["fields.func"])
-	}
+			b, err := tc.formatter.Format(&logrus.Entry{
+				Message: "oh hai",
+				Level:   logrus.InfoLevel,
+				Caller:  tc.caller,
+				Data:    tc.fields,
+			})
+			require.NoError(t, err)
 
-	if entry["func"] != "somefunc" {
-		t.Fatalf("func not set as expected when ReportCaller=true (got '%s')",
-			entry["func"])
+			var fields map[string]any
+			require.NoError(t, json.Unmarshal(b, &fields))
+			assert.Equal(t, tc.want, fields)
+		})
 	}
 }
 
