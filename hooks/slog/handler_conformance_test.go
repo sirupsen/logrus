@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"path"
+	"strings"
 	"testing"
 	"testing/slogtest"
 
@@ -27,17 +28,9 @@ func TestHandler_Conformance(t *testing.T) {
 	// Known failing test cases and their reported failures.
 	exceptions := map[string]string{
 		// Logrus replaces a zero Record.Time with time.Now().
+		//
+		// FIXME: Preserve zero Record.Time and omit the timestamp without changing Logrus's default behavior of using time.Now() for a zero Entry.Time.
 		"zero-time": `unexpected key "time": a Handler should ignore a zero Record.Time`,
-
-		// The handler flattens groups into dot-separated keys ("G.c"),
-		// whereas slogtest expects groups to be represented as nested maps.
-		"groups":                    `missing group "G": a Handler should handle Group attributes`,
-		"WithGroup":                 `missing group "G": a Handler should handle the WithGroup method`,
-		"multi-With":                `missing group "G": a Handler should handle multiple WithGroup and WithAttr calls`,
-		"empty-group-record":        `missing group "G": a Handler should not output groups if there are no attributes`,
-		"nested-empty-group-record": `missing group "G": a Handler should not output nested groups if there are no attributes`, // Go 1.25+
-		"resolve-groups":            `missing group "G": a Handler should call Resolve on attribute values in groups`,
-		"resolve-WithAttrs-groups":  `missing group "G": a Handler should call Resolve on attribute values in groups from WithAttrs`,
 	}
 
 	var buf bytes.Buffer
@@ -56,7 +49,31 @@ func TestHandler_Conformance(t *testing.T) {
 	result := func(t *testing.T) map[string]any {
 		var m map[string]any
 		require.NoError(t, json.Unmarshal(buf.Bytes(), &m), "output: %q", buf.Bytes())
-		return m
+
+		// The handler flattens groups into dot-separated keys ("G.c"), whereas
+		// slogtest expects groups to be represented as nested maps. Reconstruct
+		// the groups for assertions, e.g.:
+		//
+		//	{"a":"b","G.c":"d"} -> {"a":"b","G":{"c":"d"}}
+		//
+		// This assumes the test cases do not use literal dots in attribute or
+		// group names.
+		normalized := make(map[string]any, len(m))
+		for key, value := range m {
+			dst := normalized
+			parts := strings.Split(key, ".")
+			for i, part := range parts[:len(parts)-1] {
+				prefix := strings.Join(parts[:i+1], ".")
+				require.NotContains(t, m, prefix, "conflicting group for key %q", key)
+
+				if _, ok := dst[part]; !ok {
+					dst[part] = make(map[string]any)
+				}
+				dst = dst[part].(map[string]any)
+			}
+			dst[parts[len(parts)-1]] = value
+		}
+		return normalized
 	}
 
 	slogtest.Run(t, newHandler, result)
