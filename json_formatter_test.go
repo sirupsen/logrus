@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 
@@ -266,54 +265,50 @@ func TestJSONEntryEndsWithNewline(t *testing.T) {
 	}
 }
 
-func TestJSONMessageKey(t *testing.T) {
-	formatter := &logrus.JSONFormatter{
-		FieldMap: logrus.FieldMap{
-			logrus.FieldKeyMsg: "message",
+// TestJSONFieldMap verifies that built-in fields can be renamed without
+// changing their values or retaining their original keys.
+func TestJSONFieldMap(t *testing.T) {
+	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	entry := &logrus.Entry{
+		Message: "oh hai",
+		Level:   logrus.InfoLevel,
+		Time:    ts,
+	}
+
+	tests := []struct {
+		fieldMap logrus.FieldMap
+		want     string
+	}{
+		{
+			fieldMap: logrus.FieldMap{logrus.FieldKeyMsg: "message"},
+			want:     entry.Message,
+		},
+		{
+			fieldMap: logrus.FieldMap{logrus.FieldKeyLevel: "somelevel"},
+			want:     entry.Level.String(),
+		},
+		{
+			fieldMap: logrus.FieldMap{logrus.FieldKeyTime: "timeywimey"},
+			want:     ts.Format(time.RFC3339),
 		},
 	}
 
-	b, err := formatter.Format(&logrus.Entry{Message: "oh hai"})
-	if err != nil {
-		t.Fatal("Unable to format entry: ", err)
-	}
-	s := string(b)
-	if !strings.Contains(s, `"message":"oh hai"`) {
-		t.Fatal("Expected JSON to format message key")
-	}
-}
+	for _, tc := range tests {
+		for key, name := range tc.fieldMap {
+			t.Run(string(key), func(t *testing.T) {
+				formatter := &logrus.JSONFormatter{
+					FieldMap: tc.fieldMap,
+				}
 
-func TestJSONLevelKey(t *testing.T) {
-	formatter := &logrus.JSONFormatter{
-		FieldMap: logrus.FieldMap{
-			logrus.FieldKeyLevel: "somelevel",
-		},
-	}
+				b, err := formatter.Format(entry)
+				require.NoError(t, err)
 
-	b, err := formatter.Format(logrus.WithField("level", "something"))
-	if err != nil {
-		t.Fatal("Unable to format entry: ", err)
-	}
-	s := string(b)
-	if !strings.Contains(s, "somelevel") {
-		t.Fatal("Expected JSON to format level key")
-	}
-}
-
-func TestJSONTimeKey(t *testing.T) {
-	formatter := &logrus.JSONFormatter{
-		FieldMap: logrus.FieldMap{
-			logrus.FieldKeyTime: "timeywimey",
-		},
-	}
-
-	b, err := formatter.Format(logrus.WithField("level", "something"))
-	if err != nil {
-		t.Fatal("Unable to format entry: ", err)
-	}
-	s := string(b)
-	if !strings.Contains(s, "timeywimey") {
-		t.Fatal("Expected JSON to format time key")
+				var fields map[string]any
+				require.NoError(t, json.Unmarshal(b, &fields))
+				assert.Equal(t, tc.want, fields[name])
+				assert.NotContains(t, fields, string(key))
+			})
+		}
 	}
 }
 
