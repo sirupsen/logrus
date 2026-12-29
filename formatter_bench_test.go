@@ -3,6 +3,7 @@ package logrus_test
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"runtime"
 	"strings"
 	"testing"
@@ -14,6 +15,14 @@ import (
 type benchStringer string
 
 func (s benchStringer) String() string { return string(s) }
+
+type benchFormatter string
+
+func (s benchFormatter) String() string { return string(s) }
+
+func (s benchFormatter) Format(f fmt.State, _ rune) {
+	_, _ = io.WriteString(f, string(s))
+}
 
 var numericFields = logrus.Fields{
 	"i":   int(42),
@@ -40,6 +49,20 @@ var stringerFields = logrus.Fields{
 	"s4": benchStringer("needs quote"), // includes space -> quoted path
 	"s5": benchStringer(`needs "quote"`),
 	"s6": benchStringer(`needs 'quote'`),
+}
+
+var formatterFields = logrus.Fields{
+	"s1": benchFormatter("alpha"),
+	"s2": benchFormatter("beta"),
+	"s3": benchFormatter("gamma-delta"),
+	"s4": benchFormatter("needs quote"),
+	"s5": benchFormatter(`needs "quote"`),
+	"s6": benchFormatter(`needs 'quote'`),
+}
+
+var structFields = logrus.Fields{
+	"foo": struct{ Value string }{"bar"},
+	"baz": struct{ Value int }{42},
 }
 
 // smallFields is a small size data set for benchmarking
@@ -113,6 +136,14 @@ func BenchmarkBoolTextFormatter(b *testing.B) {
 
 func BenchmarkStringerTextFormatter(b *testing.B) {
 	doBenchmark(b, &logrus.TextFormatter{DisableColors: true}, stringerFields)
+}
+
+func BenchmarkCustomFormatterTextFormatter(b *testing.B) {
+	doBenchmark(b, &logrus.TextFormatter{DisableColors: true}, formatterFields)
+}
+
+func BenchmarkStructTextFormatter(b *testing.B) {
+	doBenchmark(b, &logrus.TextFormatter{DisableColors: true}, structFields)
 }
 
 func BenchmarkErrorTextFormatter(b *testing.B) {
