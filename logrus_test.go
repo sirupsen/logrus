@@ -504,18 +504,22 @@ func TestCallerReportingOverhead(t *testing.T) {
 		iterations, maxDelta.Seconds(), elapsedReporting)
 }
 
+// TestGetSetLevelRace verifies that concurrent calls to GetLevel
+// and SetLevel are safe.
 func TestGetSetLevelRace(t *testing.T) {
-	wg := sync.WaitGroup{}
+	logger := New()
+
+	var wg sync.WaitGroup
 	for i := range 100 {
 		wg.Add(1)
-		go func(i int) {
+		go func() {
 			defer wg.Done()
 			if i%2 == 0 {
-				SetLevel(InfoLevel)
+				logger.SetLevel(InfoLevel)
 			} else {
-				GetLevel()
+				logger.GetLevel()
 			}
-		}(i)
+		}()
 	}
 	wg.Wait()
 }
