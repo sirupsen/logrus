@@ -2,12 +2,12 @@ package logrus
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
 	"runtime"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -550,19 +550,20 @@ func TestCustomSorting(t *testing.T) {
 	formatter := &TextFormatter{
 		DisableColors: true,
 		SortingFunc: func(keys []string) {
-			sort.Slice(keys, func(i, j int) bool {
-				if keys[j] == "prefix" {
-					return false
+			slices.SortFunc(keys, func(a, b string) int {
+				switch {
+				case a == "prefix" && b != "prefix":
+					return -1
+				case b == "prefix" && a != "prefix":
+					return 1
+				default:
+					return cmp.Compare(a, b)
 				}
-				if keys[i] == "prefix" {
-					return true
-				}
-				return strings.Compare(keys[i], keys[j]) == -1
 			})
 		},
 	}
 
-	entry := &Entry{
+	b, err := formatter.Format(&Entry{
 		Message: "Testing custom sort function",
 		Time:    time.Now(),
 		Level:   InfoLevel,
@@ -571,8 +572,7 @@ func TestCustomSorting(t *testing.T) {
 			"prefix":    "the application prefix",
 			"blablabla": "blablabla",
 		},
-	}
-	b, err := formatter.Format(entry)
+	})
 	require.NoError(t, err)
 	require.True(t, strings.HasPrefix(string(b), "prefix="), "format output is %q", string(b))
 }
