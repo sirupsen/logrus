@@ -317,6 +317,10 @@ func (f *TextFormatter) appendKeyValue(b *bytes.Buffer, key string, value any) {
 }
 
 func (f *TextFormatter) appendValue(b *bytes.Buffer, value any) {
+	// Scratch buffer large enough for numeric values and short formatted
+	// values, avoiding allocations in common cases.
+	var raw [64]byte
+
 	// Fast paths.
 	switch v := value.(type) {
 	case string:
@@ -326,7 +330,6 @@ func (f *TextFormatter) appendValue(b *bytes.Buffer, value any) {
 		f.appendBytes(b, v)
 		return
 	case bool:
-		var raw [8]byte
 		f.appendBytes(b, strconv.AppendBool(raw[:0], v))
 		return
 	case error:
@@ -338,7 +341,6 @@ func (f *TextFormatter) appendValue(b *bytes.Buffer, value any) {
 	}
 
 	// Handle common primitives.
-	var raw [64]byte
 	var num []byte
 
 	switch v := value.(type) {
@@ -372,7 +374,7 @@ func (f *TextFormatter) appendValue(b *bytes.Buffer, value any) {
 		num = strconv.AppendFloat(raw[:0], v, 'g', -1, 64)
 
 	default:
-		f.appendString(b, fmt.Sprint(value))
+		f.appendBytes(b, fmt.Append(raw[:0], value))
 		return
 	}
 
