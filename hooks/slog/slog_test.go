@@ -7,7 +7,6 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -141,31 +140,81 @@ func TestHook_error_propagates(t *testing.T) {
 	}
 }
 
+type recordHandler struct {
+	slog.Handler
+	record slog.Record
+}
+
+func (h *recordHandler) Handle(ctx context.Context, r slog.Record) error {
+	h.record = r
+	return h.Handler.Handle(ctx, r)
+}
+
+// TestHook_source verifies that the hook preserves the original caller's
+// source position and forwards a zero PC when caller information is unavailable.
 func TestHook_source(t *testing.T) {
 	if runtime.Compiler == "tinygo" {
 		// TinyGo currently (v0.44.0) doesn't support `runtime.Caller`;
 		// https://tinygo.org/docs/reference/lang-support/stdlib/#logslog
 		t.Skip("TinyGo does not support runtime.Caller")
 	}
-	buf := &bytes.Buffer{}
-	slogger := slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{
-		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
-			if a.Key == slog.TimeKey {
-				return slog.Attr{}
+
+	for _, tc := range []struct {
+		doc          string
+		reportCaller bool
+		zeroPC       bool
+	}{
+		{doc: "with caller", reportCaller: true},
+		{doc: "without caller"},
+		{doc: "zero PC", zeroPC: true},
+	} {
+		t.Run(tc.doc, func(t *testing.T) {
+			var source *slog.Source
+			handler := &recordHandler{
+				Handler: slog.NewTextHandler(io.Discard, &slog.HandlerOptions{
+					AddSource: true,
+					ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+						if a.Key == slog.SourceKey {
+							source = a.Value.Any().(*slog.Source)
+						}
+						return a
+					},
+				}),
 			}
-			return a
-		},
-		AddSource: true,
-	}))
-	log := logrus.New()
-	log.Out = io.Discard
-	log.ReportCaller = true
-	log.AddHook(lslog.NewHook(slogger, nil))
-	log.Info("info with source")
-	got := strings.TrimSpace(buf.String())
-	wantRE := regexp.MustCompile(`source=.*hooks[\\/]+slog[\\/]+slog_test\.go:\d+`)
-	if !wantRE.MatchString(got) {
-		t.Errorf("expected log to contain source attribute matching %q, got: %s", wantRE.String(), got)
+			hook := lslog.NewHook(slog.New(handler), nil)
+
+			log := logrus.New()
+			log.SetOutput(io.Discard)
+			log.SetReportCaller(tc.reportCaller)
+			log.AddHook(hook)
+
+			if tc.zeroPC {
+				entry := logrus.NewEntry(log)
+				entry.Level = logrus.InfoLevel
+				entry.Caller = &runtime.Frame{}
+				require.NoError(t, hook.Fire(entry))
+				assert.Zero(t, handler.record.PC)
+				require.NotNil(t, source)
+				assert.Equal(t, slog.Source{}, *source)
+				return
+			}
+
+			pc, file, line, ok := runtime.Caller(0)
+			log.Info("info with source")
+			require.True(t, ok)
+			require.NotNil(t, source)
+
+			if !tc.reportCaller {
+				assert.Zero(t, handler.record.PC)
+				assert.Equal(t, slog.Source{}, *source)
+				return
+			}
+
+			require.NotZero(t, handler.record.PC)
+			assert.Equal(t, file, source.File)
+			assert.Equal(t, line+1, source.Line)
+			assert.Equal(t, runtime.FuncForPC(pc).Name(), source.Function)
+		})
 	}
 }
 
