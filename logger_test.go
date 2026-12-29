@@ -2,6 +2,7 @@ package logrus_test
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"testing"
 
@@ -48,17 +49,35 @@ func (p *testBufferPool) Put(buf *bytes.Buffer) {
 	p.buffers = append(p.buffers, buf)
 }
 
-func TestLogger_SetBufferPool(t *testing.T) {
-	l := logrus.New()
-	l.SetOutput(io.Discard)
+// TestBufferPool verifies that loggers use the default buffer pool
+// unless a logger-specific pool is configured.
+func TestBufferPool(t *testing.T) {
+	for _, override := range []bool{false, true} {
+		t.Run(fmt.Sprintf("override=%t", override), func(t *testing.T) {
+			defaultPool := new(testBufferPool)
+			logrus.ReplaceBufferPool(t, defaultPool)
 
-	pool := new(testBufferPool)
-	l.SetBufferPool(pool)
+			l := logrus.New()
+			l.SetOutput(io.Discard)
 
-	l.Info("test")
+			localPool := new(testBufferPool)
+			if override {
+				l.SetBufferPool(localPool)
+			}
 
-	assert.Equal(t, 1, pool.get, "Logger.SetBufferPool(): The BufferPool.Get() must be called")
-	assert.Len(t, pool.buffers, 1, "Logger.SetBufferPool(): The BufferPool.Put() must be called")
+			l.Info("test")
+
+			if override {
+				assert.Equal(t, 1, localPool.get)
+				assert.Len(t, localPool.buffers, 1)
+				assert.Zero(t, defaultPool.get)
+				assert.Empty(t, defaultPool.buffers)
+			} else {
+				assert.Equal(t, 1, defaultPool.get)
+				assert.Len(t, defaultPool.buffers, 1)
+			}
+		})
+	}
 }
 
 // TestLoggerLogPanicLevelDoesNotPanic verifies that generic Log methods treat
