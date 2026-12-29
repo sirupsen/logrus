@@ -1,8 +1,3 @@
-// TinyGo currently (v0.45.0) doesn't support `os/exec`;
-// https://tinygo.org/docs/reference/lang-support/stdlib/#osexec
-// https://github.com/tinygo-org/tinygo/blob/v0.45.0/src/os/exec_linux.go#L127-L152
-//go:build !tinygo
-
 package logrus_test
 
 import (
