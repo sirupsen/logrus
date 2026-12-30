@@ -9,6 +9,7 @@ Fixes:
   * Fix a regression introduced in v1.10.0 where `TextFormatter` did not
     honor `fmt.Formatter` precedence over `error` and `fmt.Stringer`.
   * Fix `PrintFn` evaluating its callback even when `InfoLevel` is disabled.
+  * Fix splitting of oversized log messages containing multi-byte characters.
   * Prevent `JSONFormatter` from panicking when logging errors whose
     `Error` method panics, including errors with nil pointer receivers.
 

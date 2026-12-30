@@ -148,6 +148,86 @@ func TestWriterSplitsMax64KB(t *testing.T) {
 	}, 5*time.Second, 10*time.Millisecond)
 }
 
+// TestWriterSplitsOversizedLines verifies that oversized lines are split
+// without losing data or cutting UTF-8 encodings in half.
+func TestWriterSplitsOversizedLines(t *testing.T) {
+	const chunkSize = bufio.MaxScanTokenSize
+
+	tests := []struct {
+		doc    string
+		prefix string
+		suffix string
+	}{
+		{
+			doc:    "ASCII",
+			prefix: strings.Repeat("A", chunkSize),
+			suffix: strings.Repeat("B", 100),
+		},
+		{
+			doc:    "two-byte rune",
+			prefix: strings.Repeat("A", chunkSize-1),
+			suffix: "é" + strings.Repeat("B", 100),
+		},
+		{
+			doc:    "three-byte rune",
+			prefix: strings.Repeat("A", chunkSize-2),
+			suffix: "€" + strings.Repeat("B", 100),
+		},
+		{
+			doc:    "four-byte rune",
+			prefix: strings.Repeat("A", chunkSize-3),
+			suffix: "😀" + strings.Repeat("B", 100),
+		},
+		{
+			doc:    "rune ends at boundary",
+			prefix: strings.Repeat("A", chunkSize-4) + "😀",
+			suffix: strings.Repeat("B", 100),
+		},
+		{
+			doc:    "invalid byte at boundary",
+			prefix: strings.Repeat("A", chunkSize-1) + "\xff",
+			suffix: strings.Repeat("B", 100),
+		},
+		{
+			doc:    "stray continuation bytes at boundary",
+			prefix: strings.Repeat("A", chunkSize-4) + "\x80\x80\x80\x80",
+			suffix: strings.Repeat("B", 100),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			buf := &bufferWithMu{
+				buf: bytes.NewBuffer(nil),
+			}
+			logger := logrus.New()
+			logger.Formatter = &logrus.TextFormatter{
+				DisableColors:    true,
+				DisableQuote:     true, // Disable quoting to compare the original message bytes.
+				DisableTimestamp: true,
+			}
+			logger.SetOutput(buf)
+			writer := logger.Writer()
+
+			line := tc.prefix + tc.suffix + "\n"
+			n, err := writer.Write([]byte(line))
+			require.NoError(t, err)
+			assert.Equal(t, len(line), n)
+			require.NoError(t, writer.Close())
+
+			want := "level=info msg=" + tc.prefix + "\n" + "level=info msg=" + tc.suffix + "\n"
+			require.Eventually(t, func() bool {
+				return strings.Count(buf.String(), "\n") >= 2
+			}, 5*time.Second, 10*time.Millisecond)
+
+			// Avoid assert.Equal because its string diff cannot handle lines exceeding bufio.MaxScanTokenSize.
+			//
+			// nolint:testifylint
+			assert.True(t, want == buf.String(), "unexpected log output")
+		})
+	}
+}
+
 // TestWriterFatalGoexit verifies that the pipe is closed when a custom
 // ExitFunc terminates the scanner goroutine using [runtime.Goexit].
 //

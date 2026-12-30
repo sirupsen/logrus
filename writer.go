@@ -5,6 +5,7 @@ import (
 	"io"
 	"runtime"
 	"strings"
+	"unicode/utf8"
 )
 
 // Writer at INFO level. See WriterLevel for details.
@@ -78,7 +79,17 @@ func (entry *Entry) writerScanner(reader *io.PipeReader, printFunc func(args ...
 
 		// Split oversized lines into chunks to avoid exceeding the scanner's maximum token size.
 		if len(data) >= chunkSize {
-			return chunkSize, data[:chunkSize], nil
+			end := chunkSize
+			// Avoid splitting an incomplete UTF-8 encoding across chunks.
+			for i := chunkSize - 1; i >= chunkSize-utf8.UTFMax; i-- {
+				if utf8.RuneStart(data[i]) {
+					if !utf8.FullRune(data[i:end]) {
+						end = i
+					}
+					break
+				}
+			}
+			return end, data[:end], nil
 		}
 
 		return 0, nil, nil
