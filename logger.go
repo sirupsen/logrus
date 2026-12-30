@@ -295,9 +295,7 @@ func (logger *Logger) InfoFn(fn LogFunction) {
 }
 
 func (logger *Logger) PrintFn(fn LogFunction) {
-	entry := logger.newEntry()
-	entry.Print(fn()...)
-	logger.releaseEntry(entry)
+	logger.LogFn(InfoLevel, fn)
 }
 
 func (logger *Logger) WarnFn(fn LogFunction) {

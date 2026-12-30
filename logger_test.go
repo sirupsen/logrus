@@ -92,6 +92,93 @@ func TestLoggerLogMethods(t *testing.T) {
 	}
 }
 
+// TestLoggerLogFnMethods verifies that function-based logging methods only
+// evaluate their callback when the corresponding log level is enabled,
+// and preserve their exit and panic semantics.
+func TestLoggerLogFnMethods(t *testing.T) {
+	tests := []struct {
+		doc   string
+		log   func(*logrus.Logger, logrus.LogFunction)
+		level logrus.Level
+		exit  bool
+		panic bool
+	}{
+		{doc: "trace", log: (*logrus.Logger).TraceFn, level: logrus.TraceLevel},
+		{doc: "debug", log: (*logrus.Logger).DebugFn, level: logrus.DebugLevel},
+		{doc: "info", log: (*logrus.Logger).InfoFn, level: logrus.InfoLevel},
+		{doc: "print", log: (*logrus.Logger).PrintFn, level: logrus.InfoLevel},
+		{doc: "warn", log: (*logrus.Logger).WarnFn, level: logrus.WarnLevel},
+		{doc: "warning", log: (*logrus.Logger).WarningFn, level: logrus.WarnLevel},
+		{doc: "error", log: (*logrus.Logger).ErrorFn, level: logrus.ErrorLevel},
+		{doc: "fatal", log: (*logrus.Logger).FatalFn, level: logrus.FatalLevel, exit: true},
+		{doc: "panic", log: (*logrus.Logger).PanicFn, level: logrus.PanicLevel, panic: true},
+		{
+			doc: "logfn/fatal",
+			log: func(logger *logrus.Logger, fn logrus.LogFunction) {
+				logger.LogFn(logrus.FatalLevel, fn)
+			},
+			level: logrus.FatalLevel,
+		},
+		{
+			doc: "logfn/panic",
+			log: func(logger *logrus.Logger, fn logrus.LogFunction) {
+				logger.LogFn(logrus.PanicLevel, fn)
+			},
+			level: logrus.PanicLevel,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			var buf bytes.Buffer
+			log := logrus.New()
+			log.SetOutput(&buf)
+
+			var exitCode int
+			log.ExitFunc = func(code int) {
+				if !tc.exit {
+					t.Errorf("unexpected call to ExitFunc(%d)", code)
+				}
+				exitCode = code
+			}
+
+			called := 0
+			fn := func() []any {
+				called++
+				return []any{"message"}
+			}
+
+			if tc.level > logrus.PanicLevel {
+				log.SetLevel(tc.level - 1)
+				tc.log(log, fn)
+				assert.Zero(t, called)
+				assert.Empty(t, buf.String())
+				if tc.exit {
+					assert.Equal(t, 1, exitCode)
+				} else {
+					assert.Zero(t, exitCode)
+				}
+			}
+
+			exitCode = 0
+			log.SetLevel(tc.level)
+			if tc.panic {
+				assert.Panics(t, func() { tc.log(log, fn) })
+			} else {
+				tc.log(log, fn)
+			}
+
+			assert.Equal(t, 1, called)
+			assert.Contains(t, buf.String(), "message")
+			if tc.exit {
+				assert.Equal(t, 1, exitCode)
+			} else {
+				assert.Zero(t, exitCode)
+			}
+		})
+	}
+}
+
 // TestLoggerLogPanicLevelDoesNotPanic verifies that generic Log methods treat
 // PanicLevel as severity only and do not trigger panic behavior.
 //
