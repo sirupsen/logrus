@@ -217,19 +217,12 @@ func (entry *Entry) addField(key string, value any) {
 	entry.Data[key] = value
 }
 
-// getPackageName reduces a fully qualified function name to the package name
-// There really ought to be a better way...
+// getPackageName returns the package name from a fully qualified function name.
 func getPackageName(f string) string {
-	for {
-		lastPeriod := strings.LastIndex(f, ".")
-		lastSlash := strings.LastIndex(f, "/")
-		if lastPeriod > lastSlash {
-			f = f[:lastPeriod]
-		} else {
-			break
-		}
+	start := strings.LastIndexByte(f, '/') + 1
+	if i := strings.IndexByte(f[start:], '.'); i >= 0 {
+		return f[:start+i]
 	}
-
 	return f
 }
 
@@ -238,11 +231,11 @@ func getCaller() *runtime.Frame {
 	// cache this package's fully-qualified name
 	callerInitOnce.Do(func() {
 		pcs := make([]uintptr, maximumCallerDepth)
-		_ = runtime.Callers(0, pcs)
+		depth := runtime.Callers(0, pcs)
 
 		// dynamic get the package name and the minimum caller depth
-		for i := range maximumCallerDepth {
-			funcName := runtime.FuncForPC(pcs[i]).Name()
+		for _, pc := range pcs[:depth] {
+			funcName := runtime.FuncForPC(pc).Name()
 			if strings.Contains(funcName, "getCaller") {
 				logrusPackage = getPackageName(funcName)
 				break
@@ -257,17 +250,17 @@ func getCaller() *runtime.Frame {
 	depth := runtime.Callers(minimumCallerDepth, pcs)
 	frames := runtime.CallersFrames(pcs[:depth])
 
-	for f, again := frames.Next(); again; f, again = frames.Next() {
-		pkg := getPackageName(f.Function)
-
+	f, again := frames.Next()
+	for ; ; f, again = frames.Next() {
 		// If the caller isn't part of this package, we're done
-		if pkg != logrusPackage {
+		if f.Function != "" && getPackageName(f.Function) != logrusPackage {
 			return &f
 		}
+		if !again {
+			// if we got here, we failed to find the caller's context
+			return nil
+		}
 	}
-
-	// if we got here, we failed to find the caller's context
-	return nil
 }
 
 // HasCaller reports whether this Entry contains caller information.
@@ -283,16 +276,23 @@ func (entry Entry) HasCaller() bool {
 }
 
 func (entry *Entry) logArgs(level Level, panicAfter bool, args ...any) {
-	entry.log(level, panicAfter, sprint(args...))
+	if entry.Logger.IsLevelEnabled(level) {
+		entry.log(level, panicAfter, sprint(args...))
+	}
 }
 
 func (entry *Entry) logf(level Level, panicAfter bool, format string, args ...any) {
-	entry.log(level, panicAfter, fmt.Sprintf(format, args...))
+	if entry.Logger.IsLevelEnabled(level) {
+		entry.log(level, panicAfter, fmt.Sprintf(format, args...))
+	}
 }
 
 // logln uses Sprintln for multiple arguments to preserve Println-style
 // spacing between args, then trims the trailing newline.
 func (entry *Entry) logln(level Level, panicAfter bool, args ...any) {
+	if !entry.Logger.IsLevelEnabled(level) {
+		return
+	}
 	if len(args) <= 1 {
 		entry.log(level, panicAfter, sprint(args...))
 		return
@@ -400,9 +400,7 @@ func (entry *Entry) write() {
 // use [Entry.Panic] or [Entry.Fatal] when those side effects are desired.
 func (entry *Entry) Log(level Level, args ...any) {
 	const panicAfter = false
-	if entry.Logger.IsLevelEnabled(level) {
-		entry.logArgs(level, panicAfter, args...)
-	}
+	entry.logArgs(level, panicAfter, args...)
 }
 
 func (entry *Entry) Trace(args ...any) {
@@ -414,7 +412,7 @@ func (entry *Entry) Debug(args ...any) {
 }
 
 func (entry *Entry) Print(args ...any) {
-	entry.Info(args...)
+	entry.Log(InfoLevel, args...)
 }
 
 func (entry *Entry) Info(args ...any) {
@@ -426,7 +424,7 @@ func (entry *Entry) Warn(args ...any) {
 }
 
 func (entry *Entry) Warning(args ...any) {
-	entry.Warn(args...)
+	entry.Log(WarnLevel, args...)
 }
 
 func (entry *Entry) Error(args ...any) {
@@ -440,9 +438,7 @@ func (entry *Entry) Fatal(args ...any) {
 
 func (entry *Entry) Panic(args ...any) {
 	const panicAfter = true
-	if entry.Logger.IsLevelEnabled(PanicLevel) {
-		entry.logArgs(PanicLevel, panicAfter, args...)
-	}
+	entry.logArgs(PanicLevel, panicAfter, args...)
 }
 
 // Entry Printf family functions
@@ -454,9 +450,7 @@ func (entry *Entry) Panic(args ...any) {
 // use [Entry.Panicf] or [Entry.Fatalf] when those side effects are desired.
 func (entry *Entry) Logf(level Level, format string, args ...any) {
 	const panicAfter = false
-	if entry.Logger.IsLevelEnabled(level) {
-		entry.logf(level, panicAfter, format, args...)
-	}
+	entry.logf(level, panicAfter, format, args...)
 }
 
 func (entry *Entry) Tracef(format string, args ...any) {
@@ -472,7 +466,7 @@ func (entry *Entry) Infof(format string, args ...any) {
 }
 
 func (entry *Entry) Printf(format string, args ...any) {
-	entry.Infof(format, args...)
+	entry.Logf(InfoLevel, format, args...)
 }
 
 func (entry *Entry) Warnf(format string, args ...any) {
@@ -480,7 +474,7 @@ func (entry *Entry) Warnf(format string, args ...any) {
 }
 
 func (entry *Entry) Warningf(format string, args ...any) {
-	entry.Warnf(format, args...)
+	entry.Logf(WarnLevel, format, args...)
 }
 
 func (entry *Entry) Errorf(format string, args ...any) {
@@ -494,9 +488,7 @@ func (entry *Entry) Fatalf(format string, args ...any) {
 
 func (entry *Entry) Panicf(format string, args ...any) {
 	const panicAfter = true
-	if entry.Logger.IsLevelEnabled(PanicLevel) {
-		entry.logf(PanicLevel, panicAfter, format, args...)
-	}
+	entry.logf(PanicLevel, panicAfter, format, args...)
 }
 
 // Entry Println family functions
@@ -508,9 +500,7 @@ func (entry *Entry) Panicf(format string, args ...any) {
 // use [Entry.Panicln] or [Entry.Fatalln] when those side effects are desired.
 func (entry *Entry) Logln(level Level, args ...any) {
 	const panicAfter = false
-	if entry.Logger.IsLevelEnabled(level) {
-		entry.logln(level, panicAfter, args...)
-	}
+	entry.logln(level, panicAfter, args...)
 }
 
 func (entry *Entry) Traceln(args ...any) {
@@ -526,7 +516,7 @@ func (entry *Entry) Infoln(args ...any) {
 }
 
 func (entry *Entry) Println(args ...any) {
-	entry.Infoln(args...)
+	entry.Logln(InfoLevel, args...)
 }
 
 func (entry *Entry) Warnln(args ...any) {
@@ -534,7 +524,7 @@ func (entry *Entry) Warnln(args ...any) {
 }
 
 func (entry *Entry) Warningln(args ...any) {
-	entry.Warnln(args...)
+	entry.Logln(WarnLevel, args...)
 }
 
 func (entry *Entry) Errorln(args ...any) {
@@ -548,9 +538,7 @@ func (entry *Entry) Fatalln(args ...any) {
 
 func (entry *Entry) Panicln(args ...any) {
 	const panicAfter = true
-	if entry.Logger.IsLevelEnabled(PanicLevel) {
-		entry.logln(PanicLevel, panicAfter, args...)
-	}
+	entry.logln(PanicLevel, panicAfter, args...)
 }
 
 // sprint is fmt.Sprint with fast paths for zero or one string argument.

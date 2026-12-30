@@ -183,9 +183,7 @@ func (logger *Logger) Infof(format string, args ...any) {
 }
 
 func (logger *Logger) Printf(format string, args ...any) {
-	entry := logger.newEntry()
-	entry.Printf(format, args...)
-	logger.releaseEntry(entry)
+	logger.Logf(InfoLevel, format, args...)
 }
 
 func (logger *Logger) Warnf(format string, args ...any) {
@@ -193,7 +191,7 @@ func (logger *Logger) Warnf(format string, args ...any) {
 }
 
 func (logger *Logger) Warningf(format string, args ...any) {
-	logger.Warnf(format, args...)
+	logger.Logf(WarnLevel, format, args...)
 }
 
 func (logger *Logger) Errorf(format string, args ...any) {
@@ -252,9 +250,7 @@ func (logger *Logger) Info(args ...any) {
 }
 
 func (logger *Logger) Print(args ...any) {
-	entry := logger.newEntry()
-	entry.Print(args...)
-	logger.releaseEntry(entry)
+	logger.Log(InfoLevel, args...)
 }
 
 func (logger *Logger) Warn(args ...any) {
@@ -262,7 +258,7 @@ func (logger *Logger) Warn(args ...any) {
 }
 
 func (logger *Logger) Warning(args ...any) {
-	logger.Warn(args...)
+	logger.Log(WarnLevel, args...)
 }
 
 func (logger *Logger) Error(args ...any) {
@@ -303,7 +299,7 @@ func (logger *Logger) WarnFn(fn LogFunction) {
 }
 
 func (logger *Logger) WarningFn(fn LogFunction) {
-	logger.WarnFn(fn)
+	logger.LogFn(WarnLevel, fn)
 }
 
 func (logger *Logger) ErrorFn(fn LogFunction) {
@@ -349,9 +345,7 @@ func (logger *Logger) Infoln(args ...any) {
 }
 
 func (logger *Logger) Println(args ...any) {
-	entry := logger.newEntry()
-	entry.Println(args...)
-	logger.releaseEntry(entry)
+	logger.Logln(InfoLevel, args...)
 }
 
 func (logger *Logger) Warnln(args ...any) {
@@ -359,7 +353,7 @@ func (logger *Logger) Warnln(args ...any) {
 }
 
 func (logger *Logger) Warningln(args ...any) {
-	logger.Warnln(args...)
+	logger.Logln(WarnLevel, args...)
 }
 
 func (logger *Logger) Errorln(args ...any) {
@@ -394,10 +388,6 @@ func (logger *Logger) SetNoLock() {
 	logger.mu.Disable()
 }
 
-func (logger *Logger) level() Level {
-	return Level(atomic.LoadUint32((*uint32)(&logger.Level)))
-}
-
 // SetLevel sets the logger level.
 func (logger *Logger) SetLevel(level Level) {
 	atomic.StoreUint32((*uint32)(&logger.Level), uint32(level))
@@ -405,7 +395,7 @@ func (logger *Logger) SetLevel(level Level) {
 
 // GetLevel returns the logger level.
 func (logger *Logger) GetLevel() Level {
-	return logger.level()
+	return Level(atomic.LoadUint32((*uint32)(&logger.Level)))
 }
 
 // AddHook adds a hook to the logger hooks.
@@ -432,7 +422,7 @@ func (logger *Logger) hooksForLevel(level Level) []Hook {
 
 // IsLevelEnabled checks if logging for the given level is enabled.
 func (logger *Logger) IsLevelEnabled(level Level) bool {
-	return logger.level() >= level
+	return Level(atomic.LoadUint32((*uint32)(&logger.Level))) >= level
 }
 
 // SetFormatter sets the logger formatter.
