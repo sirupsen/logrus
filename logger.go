@@ -394,10 +394,6 @@ func (logger *Logger) SetNoLock() {
 	logger.mu.Disable()
 }
 
-func (logger *Logger) level() Level {
-	return Level(atomic.LoadUint32((*uint32)(&logger.Level)))
-}
-
 // SetLevel sets the logger level.
 func (logger *Logger) SetLevel(level Level) {
 	atomic.StoreUint32((*uint32)(&logger.Level), uint32(level))
@@ -405,7 +401,7 @@ func (logger *Logger) SetLevel(level Level) {
 
 // GetLevel returns the logger level.
 func (logger *Logger) GetLevel() Level {
-	return logger.level()
+	return Level(atomic.LoadUint32((*uint32)(&logger.Level)))
 }
 
 // AddHook adds a hook to the logger hooks.
@@ -432,7 +428,7 @@ func (logger *Logger) hooksForLevel(level Level) []Hook {
 
 // IsLevelEnabled checks if logging for the given level is enabled.
 func (logger *Logger) IsLevelEnabled(level Level) bool {
-	return logger.level() >= level
+	return Level(atomic.LoadUint32((*uint32)(&logger.Level))) >= level
 }
 
 // SetFormatter sets the logger formatter.
