@@ -231,11 +231,11 @@ func getCaller() *runtime.Frame {
 	// cache this package's fully-qualified name
 	callerInitOnce.Do(func() {
 		pcs := make([]uintptr, maximumCallerDepth)
-		_ = runtime.Callers(0, pcs)
+		depth := runtime.Callers(0, pcs)
 
 		// dynamic get the package name and the minimum caller depth
-		for i := range maximumCallerDepth {
-			funcName := runtime.FuncForPC(pcs[i]).Name()
+		for _, pc := range pcs[:depth] {
+			funcName := runtime.FuncForPC(pc).Name()
 			if strings.Contains(funcName, "getCaller") {
 				logrusPackage = getPackageName(funcName)
 				break
@@ -250,17 +250,17 @@ func getCaller() *runtime.Frame {
 	depth := runtime.Callers(minimumCallerDepth, pcs)
 	frames := runtime.CallersFrames(pcs[:depth])
 
-	for f, again := frames.Next(); again; f, again = frames.Next() {
-		pkg := getPackageName(f.Function)
-
+	f, again := frames.Next()
+	for ; ; f, again = frames.Next() {
 		// If the caller isn't part of this package, we're done
-		if pkg != logrusPackage {
+		if f.Function != "" && getPackageName(f.Function) != logrusPackage {
 			return &f
 		}
+		if !again {
+			// if we got here, we failed to find the caller's context
+			return nil
+		}
 	}
-
-	// if we got here, we failed to find the caller's context
-	return nil
 }
 
 // HasCaller reports whether this Entry contains caller information.
