@@ -12,29 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestWarningAndWarninglnFormatting(t *testing.T) {
-	var buf bytes.Buffer
-	l := &logrus.Logger{
-		Out: &buf,
-		Formatter: &logrus.TextFormatter{
-			DisableColors:          true,
-			DisableTimestamp:       true,
-			DisableLevelTruncation: true,
-		},
-		Hooks: make(logrus.LevelHooks),
-		Level: logrus.DebugLevel,
-	}
-	l.Warning("hello", "world")
-	expected := "level=warning msg=helloworld\n"
-	assert.Equal(t, expected, buf.String())
-
-	buf.Reset()
-	l.Warningln("hello", "world")
-
-	expected = "level=warning msg=\"hello world\"\n"
-	assert.Equal(t, expected, buf.String())
-}
-
 type testBufferPool struct {
 	buffers []*bytes.Buffer
 	get     int
@@ -76,6 +53,41 @@ func TestBufferPool(t *testing.T) {
 				assert.Equal(t, 1, defaultPool.get)
 				assert.Len(t, defaultPool.buffers, 1)
 			}
+		})
+	}
+}
+
+// TestLoggerLogMethods verifies message formatting across the generic
+// logging methods.
+//
+// Level-specific methods are covered indirectly by TestExportedLogging.
+func TestLoggerLogMethods(t *testing.T) {
+	logger, hook := test.NewNullLogger()
+	logger.SetLevel(logrus.TraceLevel)
+
+	tests := []struct {
+		doc  string
+		log  func()
+		want string
+	}{
+		{doc: "Log/strings", log: func() { logger.Log(logrus.InfoLevel, "test", "test") }, want: "testtest"},
+		{doc: "Log/mixed", log: func() { logger.Log(logrus.InfoLevel, "test", 10) }, want: "test10"},
+		{doc: "Log/non-strings", log: func() { logger.Log(logrus.InfoLevel, 10, 10) }, want: "10 10"},
+		{doc: "Logln/strings", log: func() { logger.Logln(logrus.InfoLevel, "test", "test") }, want: "test test"},
+		{doc: "Logln/mixed", log: func() { logger.Logln(logrus.InfoLevel, "test", 10) }, want: "test 10"},
+		{doc: "Logln/non-strings", log: func() { logger.Logln(logrus.InfoLevel, 10, 10) }, want: "10 10"},
+		{doc: "Logf", log: func() { logger.Logf(logrus.InfoLevel, "test %d", 10) }, want: "test 10"},
+		{doc: "LogFn", log: func() { logger.LogFn(logrus.InfoLevel, func() []any { return []any{"test", 10} }) }, want: "test10"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			hook.Reset()
+			tc.log()
+
+			require.Len(t, hook.Entries, 1)
+			assert.Equal(t, tc.want, hook.Entries[0].Message)
+			assert.Equal(t, logrus.InfoLevel, hook.Entries[0].Level)
 		})
 	}
 }
@@ -128,6 +140,22 @@ func TestLoggerLogPanicLevelDoesNotPanic(t *testing.T) {
 			require.NotNil(t, got)
 			assert.Equal(t, logrus.PanicLevel, got.Level)
 			assert.Equal(t, tc.want, got.Message)
+		})
+	}
+}
+
+// TestLoggerIsLevelEnabled verifies that the configured level and all
+// more severe levels are enabled.
+func TestLoggerIsLevelEnabled(t *testing.T) {
+	log := logrus.New()
+	for i, configured := range logrus.AllLevels {
+		t.Run(configured.String(), func(t *testing.T) {
+			log.SetLevel(configured)
+			for j, level := range logrus.AllLevels {
+				// AllLevels is ordered from most to least severe.
+				want := j <= i
+				assert.Equal(t, want, log.IsLevelEnabled(level), "configured level %s, tested level %s", configured, level)
+			}
 		})
 	}
 }
