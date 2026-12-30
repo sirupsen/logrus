@@ -419,7 +419,7 @@ func (entry *Entry) Debug(args ...any) {
 }
 
 func (entry *Entry) Print(args ...any) {
-	entry.Info(args...)
+	entry.Log(InfoLevel, args...)
 }
 
 func (entry *Entry) Info(args ...any) {
@@ -431,7 +431,7 @@ func (entry *Entry) Warn(args ...any) {
 }
 
 func (entry *Entry) Warning(args ...any) {
-	entry.Warn(args...)
+	entry.Log(WarnLevel, args...)
 }
 
 func (entry *Entry) Error(args ...any) {
@@ -473,7 +473,7 @@ func (entry *Entry) Infof(format string, args ...any) {
 }
 
 func (entry *Entry) Printf(format string, args ...any) {
-	entry.Infof(format, args...)
+	entry.Logf(InfoLevel, format, args...)
 }
 
 func (entry *Entry) Warnf(format string, args ...any) {
@@ -481,7 +481,7 @@ func (entry *Entry) Warnf(format string, args ...any) {
 }
 
 func (entry *Entry) Warningf(format string, args ...any) {
-	entry.Warnf(format, args...)
+	entry.Logf(WarnLevel, format, args...)
 }
 
 func (entry *Entry) Errorf(format string, args ...any) {
@@ -523,7 +523,7 @@ func (entry *Entry) Infoln(args ...any) {
 }
 
 func (entry *Entry) Println(args ...any) {
-	entry.Infoln(args...)
+	entry.Logln(InfoLevel, args...)
 }
 
 func (entry *Entry) Warnln(args ...any) {
@@ -531,7 +531,7 @@ func (entry *Entry) Warnln(args ...any) {
 }
 
 func (entry *Entry) Warningln(args ...any) {
-	entry.Warnln(args...)
+	entry.Logln(WarnLevel, args...)
 }
 
 func (entry *Entry) Errorln(args ...any) {
