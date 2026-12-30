@@ -12,29 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestWarningAndWarninglnFormatting(t *testing.T) {
-	var buf bytes.Buffer
-	l := &logrus.Logger{
-		Out: &buf,
-		Formatter: &logrus.TextFormatter{
-			DisableColors:          true,
-			DisableTimestamp:       true,
-			DisableLevelTruncation: true,
-		},
-		Hooks: make(logrus.LevelHooks),
-		Level: logrus.DebugLevel,
-	}
-	l.Warning("hello", "world")
-	expected := "level=warning msg=helloworld\n"
-	assert.Equal(t, expected, buf.String())
-
-	buf.Reset()
-	l.Warningln("hello", "world")
-
-	expected = "level=warning msg=\"hello world\"\n"
-	assert.Equal(t, expected, buf.String())
-}
-
 type testBufferPool struct {
 	buffers []*bytes.Buffer
 	get     int

@@ -72,7 +72,8 @@ func TestExportedWith(t *testing.T) {
 }
 
 // TestExportedLogging verifies that package-level logging functions
-// delegate to the standard logger with the expected level and message.
+// delegate to the standard logger with the expected level and message
+// formatting, including spacing between arguments.
 func TestExportedLogging(t *testing.T) {
 	logger := logrus.New()
 	logger.SetOutput(io.Discard)
@@ -108,15 +109,32 @@ func TestExportedLogging(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.level.String(), func(t *testing.T) {
 			variants := []struct {
-				doc string
-				log func()
+				doc  string
+				log  func()
+				want string
 			}{
-				{doc: "plain", log: func() { tc.log("hello") }},
-				{doc: "formatted", log: func() { tc.logf("%s", "hello") }},
-				{doc: "line", log: func() { tc.logln("hello") }},
-				{doc: "function", log: func() {
-					tc.logFn(func() []any { return []any{"hello"} })
-				}},
+				{
+					doc:  "plain",
+					log:  func() { tc.log("hello", "world") },
+					want: "helloworld",
+				},
+				{
+					doc:  "formatted",
+					log:  func() { tc.logf("%s %s", "hello", "world") },
+					want: "hello world",
+				},
+				{
+					doc:  "line",
+					log:  func() { tc.logln("hello", "world") },
+					want: "hello world",
+				},
+				{
+					doc: "function",
+					log: func() {
+						tc.logFn(func() []any { return []any{"hello", "world"} })
+					},
+					want: "helloworld",
+				},
 			}
 
 			for _, variant := range variants {
@@ -133,7 +151,7 @@ func TestExportedLogging(t *testing.T) {
 					entries := hook.AllEntries()
 					require.Len(t, entries, 1)
 					assert.Equal(t, tc.level, entries[0].Level)
-					assert.Equal(t, "hello", entries[0].Message)
+					assert.Equal(t, variant.want, entries[0].Message)
 					assert.Same(t, logger, entries[0].Logger)
 
 					if tc.level == logrus.FatalLevel {
