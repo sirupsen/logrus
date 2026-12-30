@@ -173,15 +173,19 @@ func TestEntryWithContextPreservesData(t *testing.T) {
 	assert.Equal(t, "parentValue", hook.Entries[2].Data["parentKey"])
 }
 
-func TestEntryWithTimePreservesData(t *testing.T) {
+// TestEntryWithTime verifies that derived entries preserve their fields
+// and explicitly set timestamps without modifying the parent entry.
+func TestEntryWithTime(t *testing.T) {
 	logger, hook := test.NewNullLogger()
 
 	// Initialize a parent Entry object with a key/value field.
 	parentEntry := logger.WithField("parentKey", "parentValue")
 
 	// Create two child Entry objects from the parent with two different times.
-	childEntry1 := parentEntry.WithTime(time.Now().AddDate(0, 0, 1))
-	childEntry2 := parentEntry.WithTime(time.Now().AddDate(0, 0, 2))
+	ts1 := time.Now()
+	ts2 := ts1.Add(time.Hour)
+	childEntry1 := parentEntry.WithTime(ts1)
+	childEntry2 := parentEntry.WithTime(ts2).WithField("childKey", "childValue")
 
 	childEntry1.Info("child 1")
 	childEntry2.Info("child 2")
@@ -192,8 +196,16 @@ func TestEntryWithTimePreservesData(t *testing.T) {
 	// Ensure that data set in the parent Entry are preserved in both children
 	// and when the parent is reused.
 	assert.Equal(t, "parentValue", hook.Entries[0].Data["parentKey"])
-	assert.Equal(t, "parentValue", hook.Entries[1].Data["parentKey"])
-	assert.Equal(t, "parentValue", hook.Entries[2].Data["parentKey"])
+	assert.Equal(t, ts1, hook.Entries[0].Time)
+
+	assert.Equal(t, ts2, hook.Entries[1].Time)
+	assert.Equal(t, logrus.Fields{"parentKey": "parentValue", "childKey": "childValue"}, hook.Entries[1].Data)
+
+	assert.False(t, hook.Entries[2].Time.IsZero())
+	assert.Equal(t, logrus.Fields{"parentKey": "parentValue"}, hook.Entries[2].Data)
+
+	assert.True(t, parentEntry.Time.IsZero())
+	assert.Equal(t, logrus.Fields{"parentKey": "parentValue"}, parentEntry.Data)
 }
 
 // TestEntryLogPanicLevelDoesNotPanic verifies that generic Log methods treat

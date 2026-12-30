@@ -237,38 +237,6 @@ func TestDefaultFieldsAreNotPrefixed(t *testing.T) {
 	})
 }
 
-func TestWithTimeShouldOverrideTime(t *testing.T) {
-	now := time.Now().Add(24 * time.Hour)
-
-	LogAndAssertJSON(t, func(log *Logger) {
-		log.WithTime(now).Info("foobar")
-	}, func(fields Fields) {
-		assert.Equal(t, fields["time"], now.Format(time.RFC3339))
-	})
-}
-
-func TestWithTimeShouldNotOverrideFields(t *testing.T) {
-	now := time.Now().Add(24 * time.Hour)
-
-	LogAndAssertJSON(t, func(log *Logger) {
-		log.WithField("herp", "derp").WithTime(now).Info("blah")
-	}, func(fields Fields) {
-		assert.Equal(t, now.Format(time.RFC3339), fields["time"])
-		assert.Equal(t, "derp", fields["herp"])
-	})
-}
-
-func TestWithFieldShouldNotOverrideTime(t *testing.T) {
-	now := time.Now().Add(24 * time.Hour)
-
-	LogAndAssertJSON(t, func(log *Logger) {
-		log.WithTime(now).WithField("herp", "derp").Info("blah")
-	}, func(fields Fields) {
-		assert.Equal(t, now.Format(time.RFC3339), fields["time"])
-		assert.Equal(t, "derp", fields["herp"])
-	})
-}
-
 func TestTimeOverrideMultipleLogs(t *testing.T) {
 	var buffer bytes.Buffer
 	var firstFields, secondFields Fields
