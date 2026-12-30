@@ -217,19 +217,12 @@ func (entry *Entry) addField(key string, value any) {
 	entry.Data[key] = value
 }
 
-// getPackageName reduces a fully qualified function name to the package name
-// There really ought to be a better way...
+// getPackageName returns the package name from a fully qualified function name.
 func getPackageName(f string) string {
-	for {
-		lastPeriod := strings.LastIndex(f, ".")
-		lastSlash := strings.LastIndex(f, "/")
-		if lastPeriod > lastSlash {
-			f = f[:lastPeriod]
-		} else {
-			break
-		}
+	start := strings.LastIndexByte(f, '/') + 1
+	if i := strings.IndexByte(f[start:], '.'); i >= 0 {
+		return f[:start+i]
 	}
-
 	return f
 }
 
