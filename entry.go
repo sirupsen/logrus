@@ -283,16 +283,23 @@ func (entry Entry) HasCaller() bool {
 }
 
 func (entry *Entry) logArgs(level Level, panicAfter bool, args ...any) {
-	entry.log(level, panicAfter, sprint(args...))
+	if entry.Logger.IsLevelEnabled(level) {
+		entry.log(level, panicAfter, sprint(args...))
+	}
 }
 
 func (entry *Entry) logf(level Level, panicAfter bool, format string, args ...any) {
-	entry.log(level, panicAfter, fmt.Sprintf(format, args...))
+	if entry.Logger.IsLevelEnabled(level) {
+		entry.log(level, panicAfter, fmt.Sprintf(format, args...))
+	}
 }
 
 // logln uses Sprintln for multiple arguments to preserve Println-style
 // spacing between args, then trims the trailing newline.
 func (entry *Entry) logln(level Level, panicAfter bool, args ...any) {
+	if !entry.Logger.IsLevelEnabled(level) {
+		return
+	}
 	if len(args) <= 1 {
 		entry.log(level, panicAfter, sprint(args...))
 		return
@@ -400,9 +407,7 @@ func (entry *Entry) write() {
 // use [Entry.Panic] or [Entry.Fatal] when those side effects are desired.
 func (entry *Entry) Log(level Level, args ...any) {
 	const panicAfter = false
-	if entry.Logger.IsLevelEnabled(level) {
-		entry.logArgs(level, panicAfter, args...)
-	}
+	entry.logArgs(level, panicAfter, args...)
 }
 
 func (entry *Entry) Trace(args ...any) {
@@ -440,9 +445,7 @@ func (entry *Entry) Fatal(args ...any) {
 
 func (entry *Entry) Panic(args ...any) {
 	const panicAfter = true
-	if entry.Logger.IsLevelEnabled(PanicLevel) {
-		entry.logArgs(PanicLevel, panicAfter, args...)
-	}
+	entry.logArgs(PanicLevel, panicAfter, args...)
 }
 
 // Entry Printf family functions
@@ -454,9 +457,7 @@ func (entry *Entry) Panic(args ...any) {
 // use [Entry.Panicf] or [Entry.Fatalf] when those side effects are desired.
 func (entry *Entry) Logf(level Level, format string, args ...any) {
 	const panicAfter = false
-	if entry.Logger.IsLevelEnabled(level) {
-		entry.logf(level, panicAfter, format, args...)
-	}
+	entry.logf(level, panicAfter, format, args...)
 }
 
 func (entry *Entry) Tracef(format string, args ...any) {
@@ -494,9 +495,7 @@ func (entry *Entry) Fatalf(format string, args ...any) {
 
 func (entry *Entry) Panicf(format string, args ...any) {
 	const panicAfter = true
-	if entry.Logger.IsLevelEnabled(PanicLevel) {
-		entry.logf(PanicLevel, panicAfter, format, args...)
-	}
+	entry.logf(PanicLevel, panicAfter, format, args...)
 }
 
 // Entry Println family functions
@@ -508,9 +507,7 @@ func (entry *Entry) Panicf(format string, args ...any) {
 // use [Entry.Panicln] or [Entry.Fatalln] when those side effects are desired.
 func (entry *Entry) Logln(level Level, args ...any) {
 	const panicAfter = false
-	if entry.Logger.IsLevelEnabled(level) {
-		entry.logln(level, panicAfter, args...)
-	}
+	entry.logln(level, panicAfter, args...)
 }
 
 func (entry *Entry) Traceln(args ...any) {
@@ -548,9 +545,7 @@ func (entry *Entry) Fatalln(args ...any) {
 
 func (entry *Entry) Panicln(args ...any) {
 	const panicAfter = true
-	if entry.Logger.IsLevelEnabled(PanicLevel) {
-		entry.logln(PanicLevel, panicAfter, args...)
-	}
+	entry.logln(PanicLevel, panicAfter, args...)
 }
 
 // sprint is fmt.Sprint with fast paths for zero or one string argument.
