@@ -15,12 +15,17 @@ func TestLogger_LogFn(t *testing.T) {
 	log.SetLevel(logrus.WarnLevel)
 
 	notCalled := 0
-	log.InfoFn(func() []any {
+	disabledFn := func() []any {
 		notCalled++
 		return []any{
 			"Hello",
 		}
-	})
+	}
+	log.InfoFn(disabledFn)
+	assert.Equal(t, 0, notCalled)
+
+	// PrintFn logs at InfoLevel, so it must be skipped like InfoFn.
+	log.PrintFn(disabledFn)
 	assert.Equal(t, 0, notCalled)
 
 	called := 0
