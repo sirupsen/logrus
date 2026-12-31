@@ -446,6 +446,14 @@ func (logger *Logger) SetReportCaller(reportCaller bool) {
 	logger.ReportCaller = reportCaller
 }
 
+// ReportCallerEnabled reports whether the caller stack frame is logged,
+// as set through [Logger.SetReportCaller] or the ReportCaller field.
+func (logger *Logger) ReportCallerEnabled() bool {
+	logger.mu.Lock()
+	defer logger.mu.Unlock()
+	return logger.ReportCaller
+}
+
 // ReplaceHooks replaces the logger hooks and returns the old ones
 func (logger *Logger) ReplaceHooks(hooks LevelHooks) LevelHooks {
 	logger.mu.Lock()
