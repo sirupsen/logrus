@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"runtime"
 	"slices"
@@ -46,16 +47,32 @@ func TestTextFormatterFieldValues(t *testing.T) {
 		{doc: "single quote", value: "ba'r", want: `"ba'r"`, raw: "ba'r"},
 		{doc: "true", value: true, want: "true", raw: "true"},
 		{doc: "false", value: false, want: "false", raw: "false"},
-		{doc: "int", value: 0, want: "0", raw: "0"},
-		{doc: "int64", value: int64(-123), want: "-123", raw: "-123"},
-		{doc: "uint64", value: uint64(123), want: "123", raw: "123"},
+		{doc: "int", value: int(0), want: "0", raw: "0"},
+		{doc: "int8", value: int8(math.MinInt8), want: "-128", raw: "-128"},
+		{doc: "int16", value: int16(math.MinInt16), want: "-32768", raw: "-32768"},
+		{doc: "int32", value: int32(math.MinInt32), want: "-2147483648", raw: "-2147483648"},
+		{doc: "int64", value: int64(math.MinInt64), want: "-9223372036854775808", raw: "-9223372036854775808"},
+		{doc: "uint", value: uint(42), want: "42", raw: "42"},
+		{doc: "uint8", value: uint8(math.MaxUint8), want: "255", raw: "255"},
+		{doc: "uint16", value: uint16(math.MaxUint16), want: "65535", raw: "65535"},
+		{doc: "uint32", value: uint32(math.MaxUint32), want: "4294967295", raw: "4294967295"},
+		{doc: "uint64", value: uint64(math.MaxUint64), want: "18446744073709551615", raw: "18446744073709551615"},
+		{doc: "uintptr", value: uintptr(42), want: "42", raw: "42"},
+		{doc: "float32", value: float32(3.1415927), want: "3.1415927", raw: "3.1415927"},
 		{doc: "float64", value: float64(3.14), want: "3.14", raw: "3.14"},
 		{doc: "bytes", value: []byte("abcd"), want: "abcd", raw: "abcd"},
 		{doc: "bytes with space", value: []byte("x y"), want: `"x y"`, raw: "x y"},
+		{doc: "empty bytes", value: []byte{}, want: "", raw: ""},
+		{doc: "nil bytes", value: []byte(nil), want: "", raw: ""},
 		{doc: "error", value: errors.New("invalid"), want: "invalid", raw: "invalid"},
 		{doc: "error with space", value: errors.New("invalid argument"), want: `"invalid argument"`, raw: "invalid argument"},
 		{doc: "error with punctuation", value: errors.New("error: something went wrong"), want: `"error: something went wrong"`, raw: "error: something went wrong"},
 		{doc: "time", value: ts, want: strconv.Quote(ts.String()), raw: ts.String()},
+
+		// Generic fallbacks
+		{doc: "struct", value: struct{ Value int }{Value: 42}, want: `"{42}"`, raw: "{42}"},
+		{doc: "slice", value: []int{1, 2}, want: `"[1 2]"`, raw: "[1 2]"},
+		{doc: "nil", value: nil, want: `"<nil>"`, raw: "<nil>"},
 	}
 
 	for _, tc := range tests {
