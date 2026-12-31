@@ -253,70 +253,103 @@ func TestEntryLogPanicLevelDoesNotPanic(t *testing.T) {
 	}
 }
 
-func TestEntryPanicln(t *testing.T) {
-	errBoom := fmt.Errorf("boom time")
+// TestEntryLogging verifies that level-specific logging methods use the
+// expected level and message formatting, preserve entry fields, and
+// trigger panic or exit behavior where appropriate.
+func TestEntryLogging(t *testing.T) {
+	logger, hook := test.NewNullLogger()
+	logger.SetLevel(logrus.TraceLevel)
 
-	defer func() {
-		p := recover()
-		assert.NotNil(t, p)
+	var exitCode int
+	logger.ExitFunc = func(code int) {
+		exitCode = code
+	}
 
-		switch pVal := p.(type) {
-		case *logrus.Entry:
-			assert.Equal(t, "kaboom", pVal.Message)
-			assert.Equal(t, errBoom, pVal.Data["err"])
-		default:
-			t.Fatalf("want type *Entry, got %T: %#v", pVal, pVal)
-		}
-	}()
+	entry := logger.WithField("key", "value")
 
-	logger := logrus.New()
-	logger.SetOutput(io.Discard)
-	entry := logrus.NewEntry(logger)
-	entry.WithField("err", errBoom).Panicln("kaboom")
-}
+	tests := []struct {
+		doc   string
+		level logrus.Level
+		log   func(*logrus.Entry, ...any)
+		logf  func(*logrus.Entry, string, ...any)
+		logln func(*logrus.Entry, ...any)
+	}{
+		{doc: "trace", level: logrus.TraceLevel, log: (*logrus.Entry).Trace, logf: (*logrus.Entry).Tracef, logln: (*logrus.Entry).Traceln},
+		{doc: "debug", level: logrus.DebugLevel, log: (*logrus.Entry).Debug, logf: (*logrus.Entry).Debugf, logln: (*logrus.Entry).Debugln},
+		{doc: "print", level: logrus.InfoLevel, log: (*logrus.Entry).Print, logf: (*logrus.Entry).Printf, logln: (*logrus.Entry).Println},
+		{doc: "info", level: logrus.InfoLevel, log: (*logrus.Entry).Info, logf: (*logrus.Entry).Infof, logln: (*logrus.Entry).Infoln},
+		{doc: "warn", level: logrus.WarnLevel, log: (*logrus.Entry).Warn, logf: (*logrus.Entry).Warnf, logln: (*logrus.Entry).Warnln},
+		{doc: "warning", level: logrus.WarnLevel, log: (*logrus.Entry).Warning, logf: (*logrus.Entry).Warningf, logln: (*logrus.Entry).Warningln},
+		{doc: "error", level: logrus.ErrorLevel, log: (*logrus.Entry).Error, logf: (*logrus.Entry).Errorf, logln: (*logrus.Entry).Errorln},
+		{doc: "fatal", level: logrus.FatalLevel, log: (*logrus.Entry).Fatal, logf: (*logrus.Entry).Fatalf, logln: (*logrus.Entry).Fatalln},
+		{doc: "panic", level: logrus.PanicLevel, log: (*logrus.Entry).Panic, logf: (*logrus.Entry).Panicf, logln: (*logrus.Entry).Panicln},
+	}
 
-func TestEntryPanicf(t *testing.T) {
-	errBoom := fmt.Errorf("boom again")
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			variants := []struct {
+				doc  string
+				log  func()
+				want string
+			}{
+				{
+					doc:  "plain",
+					log:  func() { tc.log(entry, "hello", "world") },
+					want: "helloworld",
+				},
+				{
+					doc:  "formatted",
+					log:  func() { tc.logf(entry, "%s %s", "hello", "world") },
+					want: "hello world",
+				},
+				{
+					doc:  "line",
+					log:  func() { tc.logln(entry, "hello", "world") },
+					want: "hello world",
+				},
+			}
 
-	defer func() {
-		p := recover()
-		assert.NotNil(t, p)
+			for _, variant := range variants {
+				t.Run(variant.doc, func(t *testing.T) {
+					hook.Reset()
+					exitCode = 0
 
-		switch pVal := p.(type) {
-		case *logrus.Entry:
-			assert.Equal(t, "kaboom true", pVal.Message)
-			assert.Equal(t, errBoom, pVal.Data["err"])
-		default:
-			t.Fatalf("want type *Entry, got %T: %#v", pVal, pVal)
-		}
-	}()
+					checkEntry := func(got *logrus.Entry) {
+						t.Helper()
+						assert.Equal(t, tc.level, got.Level)
+						assert.Equal(t, variant.want, got.Message)
+						assert.Equal(t, logrus.Fields{"key": "value"}, got.Data)
+						assert.Same(t, logger, got.Logger)
+					}
 
-	logger := logrus.New()
-	logger.SetOutput(io.Discard)
-	entry := logrus.NewEntry(logger)
-	entry.WithField("err", errBoom).Panicf("kaboom %v", true)
-}
+					if tc.level == logrus.PanicLevel {
+						func() {
+							defer func() {
+								p := recover()
+								got, ok := p.(*logrus.Entry)
+								require.True(t, ok, "expected *logrus.Entry, got %T", p)
+								require.NotNil(t, got)
+								checkEntry(got)
+							}()
+							variant.log()
+						}()
+					} else {
+						variant.log()
+					}
 
-func TestEntryPanic(t *testing.T) {
-	errBoom := fmt.Errorf("boom again")
+					entries := hook.AllEntries()
+					require.Len(t, entries, 1)
+					checkEntry(entries[0])
 
-	defer func() {
-		p := recover()
-		assert.NotNil(t, p)
-
-		switch pVal := p.(type) {
-		case *logrus.Entry:
-			assert.Equal(t, "kaboom", pVal.Message)
-			assert.Equal(t, errBoom, pVal.Data["err"])
-		default:
-			t.Fatalf("want type *Entry, got %T: %#v", pVal, pVal)
-		}
-	}()
-
-	logger := logrus.New()
-	logger.SetOutput(io.Discard)
-	entry := logrus.NewEntry(logger)
-	entry.WithField("err", errBoom).Panic("kaboom")
+					if tc.level == logrus.FatalLevel {
+						assert.Equal(t, 1, exitCode)
+					} else {
+						assert.Zero(t, exitCode)
+					}
+				})
+			}
+		})
+	}
 }
 
 const (
