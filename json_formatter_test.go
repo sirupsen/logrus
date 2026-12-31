@@ -14,46 +14,34 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestFieldsInNestedDictionary(t *testing.T) {
-	var buf bytes.Buffer
+// TestJSONFormatterDataKey verifies that user fields are nested under
+// DataKey without conflicting with built-in fields.
+func TestJSONFormatterDataKey(t *testing.T) {
+	formatter := &logrus.JSONFormatter{
+		DisableTimestamp: true,
+		DataKey:          "args",
+	}
 
-	logger := logrus.New()
-	logger.SetOutput(&buf)
-	logger.SetFormatter(&logrus.JSONFormatter{
-		DataKey: "args",
+	b, err := formatter.Format(&logrus.Entry{
+		Level:   logrus.InfoLevel,
+		Message: "test",
+		Data: logrus.Fields{
+			"level": "level",
+			"test":  "test",
+		},
 	})
+	require.NoError(t, err)
 
-	logEntry := logger.WithFields(logrus.Fields{
-		"level": "level",
-		"test":  "test",
-	})
-	logEntry.Info("test")
-
-	b := buf.Bytes()
-	entry := make(map[string]any)
-	err := json.Unmarshal(b, &entry)
-	if err != nil {
-		t.Fatal("Unable to unmarshal formatted entry: ", err)
-	}
-
-	args := entry["args"].(map[string]any)
-
-	for _, field := range []string{"test", "level"} {
-		if value, present := args[field]; !present || value != field {
-			t.Errorf("Expected field %v to be present under 'args'; untouched", field)
-		}
-	}
-
-	for _, field := range []string{"test", "fields.level"} {
-		if _, present := entry[field]; present {
-			t.Errorf("Expected field %v not to be present at top level", field)
-		}
-	}
-
-	// with nested object, "level" shouldn't clash
-	if entry["level"] != "info" {
-		t.Errorf("Expected 'level' field to contain 'info'")
-	}
+	var fields map[string]any
+	require.NoError(t, json.Unmarshal(b, &fields))
+	assert.Equal(t, map[string]any{
+		"level": "info",
+		"msg":   "test",
+		"args": map[string]any{
+			"level": "level",
+			"test":  "test",
+		},
+	}, fields)
 }
 
 func TestJSONEntryFieldValueError(t *testing.T) {
