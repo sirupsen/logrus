@@ -800,3 +800,47 @@ func TestEntrySerialization(t *testing.T) {
 		})
 	}
 }
+
+type errWriter struct{ err error }
+
+func (w errWriter) Write([]byte) (int, error) { return 0, w.err }
+
+// TestEntryWriteErrors verifies that formatting and writing failures
+// do not prevent subsequent logging.
+func TestEntryWriteErrors(t *testing.T) {
+	t.Run("formatter error", func(t *testing.T) {
+		var buf bytes.Buffer
+
+		logger := logrus.New()
+		logger.SetOutput(&buf)
+		logger.SetFormatter(partialErrorFormatter{err: errors.New("formatting failed")})
+
+		logger.Info("test")
+		assert.Empty(t, buf.String())
+
+		logger.SetFormatter(&logrus.TextFormatter{
+			DisableColors:    true,
+			DisableTimestamp: true,
+		})
+
+		logger.Info("recovered")
+		assert.Equal(t, "level=info msg=recovered\n", buf.String())
+	})
+
+	t.Run("writer error", func(t *testing.T) {
+		logger := logrus.New()
+		logger.SetOutput(errWriter{err: io.ErrClosedPipe})
+		logger.SetFormatter(&logrus.TextFormatter{
+			DisableColors:    true,
+			DisableTimestamp: true,
+		})
+
+		logger.Info("test")
+
+		var buf bytes.Buffer
+		logger.SetOutput(&buf)
+		logger.Info("recovered")
+
+		assert.Equal(t, "level=info msg=recovered\n", buf.String())
+	})
+}
