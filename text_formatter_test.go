@@ -827,6 +827,104 @@ func TestTextFormatterPanickingValue(t *testing.T) {
 	}
 }
 
+// TestTextFormatterCaller verifies caller formatting in plain and colored
+// output, including customization and suppression by CallerPrettyfier.
+func TestTextFormatterCaller(t *testing.T) {
+	caller := &runtime.Frame{
+		Function: "pkg.Fn",
+		File:     "f.go",
+		Line:     10,
+	}
+
+	tests := []struct {
+		doc         string
+		caller      *runtime.Frame
+		prettyfier  func(*runtime.Frame) (string, string)
+		wantPlain   string
+		wantColored string
+	}{
+		{
+			doc: "no caller",
+		},
+		{
+			doc:         "default",
+			caller:      caller,
+			wantPlain:   ` func=pkg.Fn file="f.go:10"`,
+			wantColored: "f.go:10 pkg.Fn()",
+		},
+		{
+			doc:         "no function",
+			caller:      &runtime.Frame{File: "f.go", Line: 10},
+			wantPlain:   ` file="f.go:10"`,
+			wantColored: "f.go:10",
+		},
+		{
+			doc:    "custom",
+			caller: caller,
+			prettyfier: func(*runtime.Frame) (string, string) {
+				return "customFunc", "customFile"
+			},
+			wantPlain:   " func=customFunc file=customFile",
+			wantColored: "customFile customFunc",
+		},
+		{
+			doc:    "suppress function",
+			caller: caller,
+			prettyfier: func(*runtime.Frame) (string, string) {
+				return "", "customFile"
+			},
+			wantPlain:   " file=customFile",
+			wantColored: "customFile",
+		},
+		{
+			doc:    "suppress file",
+			caller: caller,
+			prettyfier: func(*runtime.Frame) (string, string) {
+				return "customFunc", ""
+			},
+			wantPlain:   " func=customFunc",
+			wantColored: "customFunc",
+		},
+		{
+			doc:    "suppress both",
+			caller: caller,
+			prettyfier: func(*runtime.Frame) (string, string) {
+				return "", ""
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			for _, colored := range []bool{false, true} {
+				t.Run(fmt.Sprintf("colored=%t", colored), func(t *testing.T) {
+					f := &TextFormatter{
+						ForceColors:      colored,
+						DisableColors:    !colored,
+						DisableTimestamp: true,
+						CallerPrettyfier: tc.prettyfier,
+					}
+
+					b, err := f.Format(&Entry{
+						Level:   InfoLevel,
+						Message: "test",
+						Caller:  tc.caller,
+					})
+					require.NoError(t, err)
+
+					if colored {
+						want := "\x1b[36mINFO\x1b[0m" + tc.wantColored +
+							fmt.Sprintf(" %-44s \n", "test")
+						assert.Equal(t, want, string(b))
+					} else {
+						assert.Equal(t, "level=info msg=test"+tc.wantPlain+"\n", string(b))
+					}
+				})
+			}
+		})
+	}
+}
+
 // A user field that clashes with a reserved key is renamed to "fields.<key>", so
 // that the reserved key emitted by the formatter is never shadowed. That holds
 // for "time", "msg", "level" and "logrus_error"; "func" and "file" must behave
