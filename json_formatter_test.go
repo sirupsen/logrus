@@ -44,81 +44,75 @@ func TestJSONFormatterDataKey(t *testing.T) {
 	}, fields)
 }
 
-func TestJSONEntryFieldValueError(t *testing.T) {
-	t.Run("good value", func(t *testing.T) {
-		var buf bytes.Buffer
-		l := logrus.New()
-		l.SetOutput(&buf)
-		l.SetFormatter(&logrus.JSONFormatter{DisableTimestamp: true})
+// TestJSONFormatterFieldValueError verifies that errors from unsupported
+// field values are reported without losing valid fields, even when the
+// unsupported value is subsequently replaced.
+func TestJSONFormatterFieldValueError(t *testing.T) {
+	tests := []struct {
+		doc     string
+		entry   func(*logrus.Logger) *logrus.Entry
+		want    map[string]any
+		wantErr bool
+	}{
+		{
+			doc: "good value",
+			entry: func(l *logrus.Logger) *logrus.Entry {
+				return l.WithField("ok", "ok")
+			},
+			want: map[string]any{"ok": "ok"},
+		},
+		{
+			// If we dropped an unsupported field, the FieldKeyLogrusError should
+			// contain a message that we did.
+			doc: "bad and good value",
+			entry: func(l *logrus.Logger) *logrus.Entry {
+				return l.WithField("func", func() {}).WithField("ok", "ok")
+			},
+			want:    map[string]any{"ok": "ok"},
+			wantErr: true,
+		},
+		{
+			// This is testing the current behavior; error is preserved, even if an
+			// unsupported value was dropped and replaced with a supported value for
+			// the same field.
+			doc: "replace bad value",
+			entry: func(l *logrus.Logger) *logrus.Entry {
+				return l.WithField("func", func() {}).
+					WithField("ok", "ok").
+					WithField("func", "not-a-func")
+			},
+			want: map[string]any{
+				"ok":   "ok",
+				"func": "not-a-func",
+			},
+			wantErr: true,
+		},
+	}
 
-		l.WithField("ok", "ok").Info("test")
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			formatter := &logrus.JSONFormatter{DisableTimestamp: true}
+			entry := tc.entry(logrus.New())
+			entry.Level = logrus.InfoLevel
+			entry.Message = "test"
 
-		var data map[string]any
-		err := json.Unmarshal(buf.Bytes(), &data)
-		if err != nil {
-			t.Fatal("Unable to unmarshal formatted entry: ", err)
-		}
+			b, err := formatter.Format(entry)
+			require.NoError(t, err)
 
-		if _, ok := data[logrus.FieldKeyLogrusError]; ok {
-			t.Errorf(`Unexpected "logrus_error" field in log entry: %v`, data)
-		}
-		if v, ok := data["ok"]; !ok || v != "ok" {
-			t.Errorf(`Expected log entry to contain "ok"="ok": %v`, data)
-		}
-	})
+			var fields map[string]any
+			require.NoError(t, json.Unmarshal(b, &fields))
 
-	// If we dropped an unsupported field, the FieldKeyLogrusError should
-	// contain a message that we did.
-	t.Run("bad and good value", func(t *testing.T) {
-		var buf bytes.Buffer
-		l := logrus.New()
-		l.SetOutput(&buf)
-		l.SetFormatter(&logrus.JSONFormatter{DisableTimestamp: true})
+			if tc.wantErr {
+				assert.Contains(t, fields, logrus.FieldKeyLogrusError)
+				assert.NotEmpty(t, fields[logrus.FieldKeyLogrusError])
+				delete(fields, logrus.FieldKeyLogrusError)
+			}
 
-		l.WithField("func", func() {}).WithField("ok", "ok").Info("test")
-
-		var data map[string]any
-		if err := json.Unmarshal(buf.Bytes(), &data); err != nil {
-			t.Fatal("Unable to unmarshal formatted entry: ", err)
-		}
-
-		if v, ok := data[logrus.FieldKeyLogrusError]; !ok || v == "" {
-			t.Errorf(`Expected log entry to contain a "logrus_error" field: %v`, data)
-		}
-		if _, ok := data["func"]; ok {
-			t.Errorf(`Expected "func" field to be removed from log entry: %v`, data)
-		}
-		if v, ok := data["ok"]; !ok || v != "ok" {
-			t.Errorf(`Expected log entry to contain "ok=ok": %v`, data)
-		}
-	})
-
-	// This is testing the current behavior; error is preserved, even if an
-	// unsupported value was dropped and replaced with a supported value for
-	// the same field.
-	t.Run("replace bad value", func(t *testing.T) {
-		var buf bytes.Buffer
-		l := logrus.New()
-		l.SetOutput(&buf)
-		l.SetFormatter(&logrus.JSONFormatter{DisableTimestamp: true})
-
-		l.WithField("func", func() {}).WithField("ok", "ok").WithField("func", "not-a-func").Info("test")
-
-		var data map[string]any
-		if err := json.Unmarshal(buf.Bytes(), &data); err != nil {
-			t.Fatal("Unable to unmarshal formatted entry: ", err)
-		}
-
-		if v, ok := data[logrus.FieldKeyLogrusError]; !ok || v == "" {
-			t.Errorf(`Expected log entry to contain a "logrus_error" field: %v`, data)
-		}
-		if v, ok := data["func"]; !ok || v != "not-a-func" {
-			t.Errorf(`Expected log entry to contain "func=not-a-func": %v`, data)
-		}
-		if v, ok := data["ok"]; !ok || v != "ok" {
-			t.Errorf(`Expected log entry to contain "ok=ok": %v`, data)
-		}
-	})
+			tc.want["level"] = "info"
+			tc.want["msg"] = "test"
+			assert.Equal(t, tc.want, fields)
+		})
+	}
 }
 
 func TestJSONEntryEndsWithNewline(t *testing.T) {
