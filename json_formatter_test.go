@@ -116,9 +116,9 @@ func TestJSONFormatterFieldValueError(t *testing.T) {
 	}
 }
 
-// TestJSONFieldMap verifies that built-in fields can be renamed without
+// TestJSONFormatterFieldMap verifies that built-in fields can be renamed without
 // changing their values or retaining their original keys.
-func TestJSONFieldMap(t *testing.T) {
+func TestJSONFormatterFieldMap(t *testing.T) {
 	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	entry := &logrus.Entry{
 		Message: "oh hai",
@@ -163,9 +163,9 @@ func TestJSONFieldMap(t *testing.T) {
 	}
 }
 
-// TestJSONFieldClashes verifies that user fields conflicting with
+// TestJSONFormatterFieldClashes verifies that user fields conflicting with
 // built-in fields are prefixed without losing their values.
-func TestJSONFieldClashes(t *testing.T) {
+func TestJSONFormatterFieldClashes(t *testing.T) {
 	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
 	tests := []struct {
@@ -261,11 +261,11 @@ func TestJSONFieldClashes(t *testing.T) {
 	}
 }
 
-// TestJSONCallerFieldClashes verifies that user fields conflicting with
+// TestJSONFormatterCallerFieldClashes verifies that user fields conflicting with
 // caller fields are prefixed when caller information is available, even
 // if [JSONFormatter.CallerPrettyfier] suppresses the built-in fields.
 // Without caller information, user fields retain their original keys.
-func TestJSONCallerFieldClashes(t *testing.T) {
+func TestJSONFormatterCallerFieldClashes(t *testing.T) {
 	caller := &runtime.Frame{
 		Function: "pkg.Fn",
 		File:     "f.go",
@@ -385,9 +385,9 @@ func TestJSONCallerFieldClashes(t *testing.T) {
 	}
 }
 
-// TestJSONTimestamp verifies that timestamps are included by default
+// TestJSONFormatterTimestamp verifies that timestamps are included by default
 // and omitted when DisableTimestamp is set.
-func TestJSONTimestamp(t *testing.T) {
+func TestJSONFormatterTimestamp(t *testing.T) {
 	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
 	for _, disable := range []bool{false, true} {
