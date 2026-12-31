@@ -29,6 +29,7 @@ func TestTextFormatterFieldValues(t *testing.T) {
 		want  string
 		raw   string
 	}{
+		{doc: "nil", value: nil, want: `"<nil>"`, raw: "<nil>"},
 		{doc: "empty", value: "", want: "", raw: ""},
 		{doc: "string", value: "abcd", want: "abcd", raw: "abcd"},
 		{doc: "version", value: "v1.0", want: "v1.0", raw: "v1.0"},
@@ -72,7 +73,6 @@ func TestTextFormatterFieldValues(t *testing.T) {
 		// Generic fallbacks
 		{doc: "struct", value: struct{ Value int }{Value: 42}, want: `"{42}"`, raw: "{42}"},
 		{doc: "slice", value: []int{1, 2}, want: `"[1 2]"`, raw: "[1 2]"},
-		{doc: "nil", value: nil, want: `"<nil>"`, raw: "<nil>"},
 	}
 
 	for _, tc := range tests {
