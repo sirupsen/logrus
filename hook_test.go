@@ -1,6 +1,7 @@
 package logrus_test
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -272,4 +273,16 @@ func TestLevelHooksFireOrder(t *testing.T) {
 	}
 	require.NoError(t, h.Fire(InfoLevel, &Entry{}))
 	require.Equal(t, []string{"first hook", "second hook", "third hook"}, checkers)
+}
+
+// TestLevelHooksFireError verifies that hook errors are propagated.
+func TestLevelHooksFireError(t *testing.T) {
+	want := errors.New("hook failed")
+
+	hooks := make(LevelHooks)
+	hooks.Add(hookFunc(func(*Entry) error {
+		return want
+	}))
+
+	require.ErrorIs(t, hooks.Fire(InfoLevel, &Entry{}), want)
 }
