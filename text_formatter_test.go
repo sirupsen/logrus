@@ -488,35 +488,95 @@ func unsetEnv(t *testing.T, env string) {
 	}
 }
 
-func TestTextFormatterCustomSorting(t *testing.T) {
-	formatter := &TextFormatter{
-		DisableColors: true,
-		SortingFunc: func(keys []string) {
-			slices.SortFunc(keys, func(a, b string) int {
-				switch {
-				case a == "prefix" && b != "prefix":
-					return -1
-				case b == "prefix" && a != "prefix":
-					return 1
-				default:
-					return cmp.Compare(a, b)
-				}
-			})
-		},
-	}
+// TestTextFormatterSorting verifies default and custom field ordering
+// in plain and colored output, and that DisableSorting takes precedence
+// over SortingFunc.
+func TestTextFormatterSorting(t *testing.T) {
+	for _, colored := range []bool{false, true} {
+		t.Run(fmt.Sprintf("colored=%t", colored), func(t *testing.T) {
+			tests := []struct {
+				doc            string
+				customSorting  bool
+				disableSorting bool
+				wantKeys       []string
+			}{
+				{
+					doc:      "default",
+					wantKeys: []string{"a", "b", "c"},
+				},
+				{
+					doc:           "custom",
+					customSorting: true,
+					wantKeys:      []string{"c", "b", "a"},
+				},
+				{
+					doc:            "disabled",
+					customSorting:  true,
+					disableSorting: true,
+				},
+			}
 
-	b, err := formatter.Format(&Entry{
-		Message: "Testing custom sort function",
-		Time:    time.Now(),
-		Level:   InfoLevel,
-		Data: Fields{
-			"test":      "testvalue",
-			"prefix":    "the application prefix",
-			"blablabla": "blablabla",
-		},
-	})
-	require.NoError(t, err)
-	require.True(t, strings.HasPrefix(string(b), "prefix="), "format output is %q", string(b))
+			for _, tc := range tests {
+				t.Run(tc.doc, func(t *testing.T) {
+					f := &TextFormatter{
+						ForceColors:      colored,
+						DisableColors:    !colored,
+						DisableTimestamp: true,
+						DisableSorting:   tc.disableSorting,
+					}
+
+					var sortCalled bool
+					if tc.customSorting {
+						f.SortingFunc = func(keys []string) {
+							sortCalled = true
+							if colored {
+								assert.ElementsMatch(t, []string{"a", "b", "c"}, keys)
+							} else {
+								assert.ElementsMatch(t, []string{"level", "msg", "a", "b", "c"}, keys)
+							}
+							slices.SortFunc(keys, func(a, b string) int {
+								return cmp.Compare(b, a)
+							})
+						}
+					}
+
+					b, err := f.Format(&Entry{
+						Level:   InfoLevel,
+						Message: "test",
+						Data:    Fields{"a": 1, "b": 2, "c": 3},
+					})
+					require.NoError(t, err)
+					assert.Equal(t, tc.customSorting && !tc.disableSorting, sortCalled)
+
+					out := string(b)
+					if colored {
+						out = strings.NewReplacer(
+							"\x1b[36m", "",
+							"\x1b[0m", "",
+						).Replace(out)
+					}
+
+					var keys []string
+					for _, field := range strings.Fields(out) {
+						key, _, ok := strings.Cut(field, "=")
+						if ok && key != "level" && key != "msg" {
+							keys = append(keys, key)
+						}
+					}
+
+					if tc.disableSorting {
+						// Map iteration order is unspecified.
+						assert.ElementsMatch(t, []string{"a", "b", "c"}, keys)
+					} else {
+						assert.Equal(t, tc.wantKeys, keys)
+						if !colored && tc.customSorting {
+							assert.Equal(t, "msg=test level=info c=3 b=2 a=1\n", string(b))
+						}
+					}
+				})
+			}
+		})
+	}
 }
 
 // TestTextFormatterCustomSorting_FirstFormat tests that color and terminal settings
