@@ -51,7 +51,10 @@ var _ logrus.Hook = (*SyslogHook)(nil)
 // no longer needed.
 func NewSyslogHook(network, raddr string, priority syslog.Priority, tag string) (*SyslogHook, error) {
 	w, err := syslog.Dial(network, raddr, priority, tag)
-	return &SyslogHook{w, network, raddr}, err
+	if err != nil {
+		return nil, err
+	}
+	return &SyslogHook{w, network, raddr}, nil
 }
 
 // Fire formats the entry and sends it to syslog with the corresponding
