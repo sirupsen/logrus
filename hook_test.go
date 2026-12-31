@@ -41,6 +41,7 @@ func (f *recordingFormatter) Format(entry *Entry) ([]byte, error) {
 	return []byte(entry.Message), nil
 }
 
+// TestHookFires verifies that a registered hook is invoked when logging.
 func TestHookFires(t *testing.T) {
 	logger, hook := test.NewNullLogger()
 	assert.Empty(t, hook.AllEntries())
@@ -66,10 +67,10 @@ func TestHookCanModifyEntry(t *testing.T) {
 	assert.Equal(t, Fields{"wow": "whale"}, formatter.entryData)
 }
 
-// TestCanFireMultipleHooks verifies that multiple hooks are fired
+// TestHookFireMultiple verifies that multiple hooks are fired
 // and that entry modifications are visible to subsequent hooks
 // and the formatter.
-func TestCanFireMultipleHooks(t *testing.T) {
+func TestHookFireMultiple(t *testing.T) {
 	formatter := &recordingFormatter{}
 
 	logger := New()
@@ -152,10 +153,10 @@ func TestHookLevels(t *testing.T) {
 	assert.Len(t, hook.AllEntries(), 1)
 }
 
-// TestAddHookRace checks for races when adding a hook concurrently
+// TestHookAddRace checks for races when adding a hook concurrently
 // with logging. The hook may or may not fire, depending on whether
 // it was added before the message was logged.
-func TestAddHookRace(t *testing.T) {
+func TestHookAddRace(t *testing.T) {
 	logger := New()
 	logger.SetOutput(io.Discard)
 
@@ -176,7 +177,9 @@ func TestAddHookRace(t *testing.T) {
 	// so we cannot assert whether the hook fired.
 }
 
-func TestAddHookRace2(t *testing.T) {
+// TestHookAddGlobalRace checks for races when registering hooks
+// and logging concurrently through the standard logger.
+func TestHookAddGlobalRace(t *testing.T) {
 	// Test modifies the standard-logger; restore it afterward.
 	stdLogger := StandardLogger()
 	oldOut := stdLogger.Out
@@ -255,7 +258,9 @@ func TestHookModifyEntryRace(t *testing.T) {
 	wg.Wait()
 }
 
-func TestHookFireOrder(t *testing.T) {
+// TestLevelHooksFireOrder verifies that hooks are fired in the
+// order in which they were registered.
+func TestLevelHooksFireOrder(t *testing.T) {
 	var checkers []string
 	h := LevelHooks{}
 
