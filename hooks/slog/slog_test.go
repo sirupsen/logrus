@@ -331,3 +331,30 @@ func TestHookHandler_RecursionGuardPreservesContext(t *testing.T) {
 	require.NotNil(t, entries[0].Context)
 	assert.Equal(t, "value", entries[0].Context.Value(ctxKey{}))
 }
+
+func TestHook_nilLoggerPanics(t *testing.T) {
+	require.PanicsWithValue(t, "cannot create hook from nil logger", func() {
+		lslog.NewHook(nil, nil)
+	})
+}
+
+// TestHook_enabledRespectsSlogLevel verifies that entries below the
+// slog handler's minimum level are not forwarded.
+func TestHook_enabledRespectsSlogLevel(t *testing.T) {
+	var buf bytes.Buffer
+	handler := &recordHandler{
+		Handler: slog.NewTextHandler(&buf, &slog.HandlerOptions{
+			Level: slog.LevelWarn,
+		}),
+	}
+	hook := lslog.NewHook(slog.New(handler), nil)
+
+	logger := logrus.New()
+	entry := logrus.NewEntry(logger)
+	entry.Level = logrus.InfoLevel
+	entry.Message = "suppressed"
+
+	require.NoError(t, hook.Fire(entry))
+	assert.Empty(t, buf.String())
+	assert.Equal(t, slog.Record{}, handler.record)
+}

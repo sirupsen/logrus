@@ -197,6 +197,19 @@ func TestHandler_enabledRespectsLogrusLevel(t *testing.T) {
 	}
 }
 
+// TestHandler_handleDisabledLevel verifies that Handle discards records
+// whose level is disabled, even when called without checking Enabled.
+func TestHandler_handleDisabledLevel(t *testing.T) {
+	logger, hook := test.NewNullLogger()
+	logger.SetLevel(logrus.WarnLevel)
+
+	h := lslog.NewHandler(logger, nil)
+	record := slog.NewRecord(time.Now(), slog.LevelInfo, "suppressed", 0)
+
+	require.NoError(t, h.Handle(context.Background(), record))
+	assert.Empty(t, hook.AllEntries())
+}
+
 func TestHandler_withAttrsAndGroups(t *testing.T) {
 	logger, hook := test.NewNullLogger()
 	logger.SetLevel(logrus.DebugLevel)
@@ -273,6 +286,26 @@ func TestHandler_groupAttrs(t *testing.T) {
 			doc: "inline group",
 			attrs: []any{
 				slog.Group("", slog.String("key", "value")),
+			},
+			want: logrus.Fields{
+				"key": "value",
+			},
+		},
+		{
+			doc: "empty attribute",
+			attrs: []any{
+				slog.Attr{},
+				slog.String("key", "value"),
+			},
+			want: logrus.Fields{
+				"key": "value",
+			},
+		},
+		{
+			doc: "empty group",
+			attrs: []any{
+				slog.Group("empty"),
+				slog.String("key", "value"),
 			},
 			want: logrus.Fields{
 				"key": "value",
