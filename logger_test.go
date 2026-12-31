@@ -36,7 +36,7 @@ func TestBufferPool(t *testing.T) {
 			logrus.ReplaceBufferPool(t, defaultPool)
 
 			l := logrus.New()
-			l.SetOutput(io.Discard)
+			l.SetOutput(discardWriter{io.Discard})
 
 			localPool := new(testBufferPool)
 			if override {

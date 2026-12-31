@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"reflect"
@@ -326,6 +327,10 @@ func (entry *Entry) log(level Level, panicAfter bool, msg string) {
 	logger := newEntry.Logger
 	logger.mu.Lock()
 	reportCaller := logger.ReportCaller
+
+	// Snapshot whether output is discarded before firing hooks; we assume
+	// that hooks do not change the logger's output configuration.
+	discard := logger.Out == io.Discard
 	bufPool := newEntry.getBufferPool()
 	logger.mu.Unlock()
 
@@ -340,16 +345,9 @@ func (entry *Entry) log(level Level, panicAfter bool, msg string) {
 	hooks := logger.hooksForLevel(level)
 	newEntry.fireHooks(hooks)
 
-	buffer := bufPool.Get()
-	defer func() {
-		newEntry.Buffer = nil
-		buffer.Reset()
-		bufPool.Put(buffer)
-	}()
-	buffer.Reset()
-	newEntry.Buffer = buffer
-	newEntry.write()
-	newEntry.Buffer = nil
+	if !discard {
+		newEntry.write(bufPool)
+	}
 
 	// Panic here so the panic value contains the fully populated entry without
 	// requiring log to return it to the caller.
@@ -374,7 +372,7 @@ func (entry *Entry) fireHooks(hooks []Hook) {
 	}
 }
 
-func (entry *Entry) write() {
+func (entry *Entry) write(bufPool BufferPool) {
 	// Snapshot the formatter under the lock to protect against concurrent
 	// SetFormatter calls, then release the lock before formatting.
 	// This avoids a deadlock when Format() triggers reentrant logging (e.g.,
@@ -382,6 +380,15 @@ func (entry *Entry) write() {
 	entry.Logger.mu.Lock()
 	formatter := entry.Logger.Formatter
 	entry.Logger.mu.Unlock()
+
+	buffer := bufPool.Get()
+	defer func() {
+		entry.Buffer = nil
+		buffer.Reset()
+		bufPool.Put(buffer)
+	}()
+	buffer.Reset()
+	entry.Buffer = buffer
 
 	serialized, err := formatter.Format(entry)
 	if err != nil {
