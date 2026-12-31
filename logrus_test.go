@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -443,7 +444,7 @@ func TestLoggingRaceWithHooksOnEntry(t *testing.T) {
 }
 
 func TestReplaceHooks(t *testing.T) {
-	old, cur := &TestHook{}, &TestHook{}
+	old, cur := new(test.Hook), new(test.Hook)
 
 	logger := New()
 	logger.SetOutput(io.Discard)
@@ -455,12 +456,14 @@ func TestReplaceHooks(t *testing.T) {
 
 	logger.Info("test")
 
-	assert.False(t, old.Fired)
-	assert.True(t, cur.Fired)
+	assert.Empty(t, old.AllEntries())
+	assert.Len(t, cur.AllEntries(), 1)
 
 	logger.ReplaceHooks(replaced)
 	logger.Info("test")
-	assert.True(t, old.Fired)
+
+	assert.Len(t, old.AllEntries(), 1)
+	assert.Len(t, cur.AllEntries(), 1)
 }
 
 // Implements io.Writer using channels for synchronization, so we can wait on
