@@ -4,6 +4,8 @@ package test
 
 import (
 	"io"
+	"maps"
+	"slices"
 	"sync"
 
 	"github.com/sirupsen/logrus"
@@ -55,7 +57,9 @@ func (t *Hook) Levels() []logrus.Level {
 	return logrus.AllLevels
 }
 
-// LastEntry returns the last entry that was logged or nil.
+// LastEntry returns a shallow copy of the last entry that was logged,
+// or nil if no entries have been logged. The Data map is also copied,
+// but its values are not deep-copied.
 func (t *Hook) LastEntry() *logrus.Entry {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
@@ -63,18 +67,22 @@ func (t *Hook) LastEntry() *logrus.Entry {
 	if i < 0 {
 		return nil
 	}
-	return &t.Entries[i]
+	entry := t.Entries[i]
+	entry.Data = maps.Clone(entry.Data)
+	return &entry
 }
 
-// AllEntries returns all entries that were logged.
+// AllEntries returns shallow copies of all entries that were logged.
+// The Data maps are also copied, but their values are not deep-copied.
 func (t *Hook) AllEntries() []*logrus.Entry {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
-	// Make a copy so the returned value won't race with future log requests
-	entries := make([]*logrus.Entry, len(t.Entries))
-	for i := 0; i < len(t.Entries); i++ {
-		// Make a copy, for safety
-		entries[i] = &t.Entries[i]
+
+	copies := slices.Clone(t.Entries)
+	entries := make([]*logrus.Entry, len(copies))
+	for i := range copies {
+		copies[i].Data = maps.Clone(copies[i].Data)
+		entries[i] = &copies[i]
 	}
 	return entries
 }
