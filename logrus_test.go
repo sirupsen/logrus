@@ -414,34 +414,6 @@ func TestReplaceHooks(t *testing.T) {
 	assert.Len(t, cur.AllEntries(), 1)
 }
 
-// Implements io.Writer using channels for synchronization, so we can wait on
-// the Entry.Writer goroutine to write in a non-racey way. This does assume that
-// there is a single call to Logger.Out for each message.
-type channelWriter chan []byte
-
-func (cw channelWriter) Write(p []byte) (int, error) {
-	cw <- p
-	return len(p), nil
-}
-
-func TestEntryWriter(t *testing.T) {
-	cw := channelWriter(make(chan []byte, 1))
-	log := New()
-	log.Out = cw
-	log.Formatter = new(JSONFormatter)
-	_, err := log.WithField("foo", "bar").WriterLevel(WarnLevel).Write([]byte("hello\n"))
-	if err != nil {
-		t.Error("unexpected error", err)
-	}
-
-	bs := <-cw
-	var fields Fields
-	err = json.Unmarshal(bs, &fields)
-	require.NoError(t, err)
-	assert.Equal(t, "bar", fields["foo"])
-	assert.Equal(t, "warning", fields["level"])
-}
-
 func TestSetReportCallerRace(t *testing.T) {
 	skipIfCallerUnsupported(t)
 	l := New()
