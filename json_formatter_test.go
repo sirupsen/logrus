@@ -115,21 +115,6 @@ func TestJSONFormatterFieldValueError(t *testing.T) {
 	}
 }
 
-func TestJSONEntryEndsWithNewline(t *testing.T) {
-	var buf bytes.Buffer
-
-	logger := logrus.New()
-	logger.SetOutput(&buf)
-	logger.SetFormatter(&logrus.JSONFormatter{})
-
-	logger.WithField("level", "something").Info("")
-
-	b := buf.Bytes()
-	if b[len(b)-1] != '\n' {
-		t.Fatal("Expected JSON log entry to end with a newline")
-	}
-}
-
 // TestJSONFieldMap verifies that built-in fields can be renamed without
 // changing their values or retaining their original keys.
 func TestJSONFieldMap(t *testing.T) {
@@ -425,34 +410,44 @@ func TestJSONTimestamp(t *testing.T) {
 	}
 }
 
-// TestJSONHTMLEscape verifies that HTML characters are escaped by default
-// and preserved when DisableHTMLEscape is set.
-func TestJSONHTMLEscape(t *testing.T) {
+// TestJSONFormatterOutput verifies JSON output formatting, including
+// indentation, HTML escaping, and the trailing newline.
+func TestJSONFormatterOutput(t *testing.T) {
 	tests := []struct {
-		doc     string
-		disable bool
-		want    string
+		doc       string
+		formatter logrus.JSONFormatter
+		want      string
 	}{
 		{
-			doc:  "enabled",
-			want: `\u0026 \u003c \u003e`,
+			doc:  "default",
+			want: `{"level":"info","msg":"\u0026 \u003c \u003e"}` + "\n",
 		},
 		{
-			doc:     "disabled",
-			disable: true,
-			want:    "& < >",
+			doc:       "disable HTML escaping",
+			formatter: logrus.JSONFormatter{DisableHTMLEscape: true},
+			want:      `{"level":"info","msg":"& < >"}` + "\n",
+		},
+		{
+			doc:       "pretty print",
+			formatter: logrus.JSONFormatter{PrettyPrint: true},
+			want: `{
+  "level": "info",
+  "msg": "\u0026 \u003c \u003e"
+}` + "\n",
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.doc, func(t *testing.T) {
-			formatter := &logrus.JSONFormatter{
-				DisableHTMLEscape: tc.disable,
-			}
+			tc.formatter.DisableTimestamp = true
 
-			b, err := formatter.Format(&logrus.Entry{Message: "& < >"})
+			b, err := tc.formatter.Format(&logrus.Entry{
+				Level:   logrus.InfoLevel,
+				Message: "& < >",
+			})
 			require.NoError(t, err)
-			assert.Contains(t, string(b), tc.want)
+			assert.True(t, bytes.HasSuffix(b, []byte("\n")), "JSON log entry must end with a newline")
+			assert.Equal(t, tc.want, string(b))
 		})
 	}
 }
