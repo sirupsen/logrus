@@ -126,31 +126,86 @@ func TestTextFormatterFieldValues(t *testing.T) {
 	}
 }
 
-// TestTextFormatterTimestampFormat verifies that TextFormatter honors TimestampFormat
-// and defaults to RFC3339 when no format is specified.
-func TestTextFormatterTimestampFormat(t *testing.T) {
+// TestTextFormatterTimestamp verifies timestamp formatting and suppression
+// in both plain and colored output.
+func TestTextFormatterTimestamp(t *testing.T) {
 	ts := time.Date(2026, 1, 2, 3, 4, 5, 123456789, time.UTC)
 
-	for _, format := range []string{
-		"2006-01-02T15:04:05.000000000Z07:00",
-		"Mon Jan _2 15:04:05 2006",
-		"",
-	} {
-		t.Run(format, func(t *testing.T) {
-			tf := &TextFormatter{
-				DisableColors:   true,
-				TimestampFormat: format,
-			}
+	tests := []struct {
+		doc     string
+		format  string
+		disable bool
+		want    string
+	}{
+		{
+			doc:  "default",
+			want: "2026-01-02T03:04:05Z",
+		},
+		{
+			doc:    "nanoseconds",
+			format: time.RFC3339Nano,
+			want:   "2026-01-02T03:04:05.123456789Z",
+		},
+		{
+			doc:    "custom",
+			format: time.ANSIC,
+			want:   "Fri Jan  2 03:04:05 2026",
+		},
+		{
+			doc:     "disabled",
+			disable: true,
+		},
+	}
 
-			b, err := tf.Format(&Entry{Time: ts})
-			require.NoError(t, err)
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			for _, colored := range []bool{false, true} {
+				t.Run(fmt.Sprintf("colored=%t", colored), func(t *testing.T) {
+					f := &TextFormatter{
+						ForceColors:      colored,
+						DisableColors:    !colored,
+						DisableTimestamp: tc.disable,
+						FullTimestamp:    true,
+						TimestampFormat:  tc.format,
+					}
 
-			if format == "" {
-				format = time.RFC3339
+					b, err := f.Format(&Entry{
+						Level:   InfoLevel,
+						Time:    ts,
+						Message: "test",
+					})
+					require.NoError(t, err)
+
+					if colored {
+						want := "\x1b[36mINFO\x1b[0m"
+						if !tc.disable {
+							want += "[" + tc.want + "]"
+						}
+						want += fmt.Sprintf(" %-44s \n", "test")
+						assert.Equal(t, want, string(b))
+					} else {
+						want := "level=info msg=test\n"
+						if !tc.disable {
+							want = "time=" + strconv.Quote(tc.want) + " " + want
+						}
+						assert.Equal(t, want, string(b))
+					}
+				})
 			}
-			assert.Contains(t, string(b), ts.Format(format))
 		})
 	}
+
+	t.Run("relative", func(t *testing.T) {
+		f := &TextFormatter{ForceColors: true}
+
+		b, err := f.Format(&Entry{
+			Level:   InfoLevel,
+			Time:    baseTimestamp.Add(42 * time.Second),
+			Message: "test",
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "\x1b[36mINFO\x1b[0m[0042]"+fmt.Sprintf(" %-44s \n", "test"), string(b))
+	})
 }
 
 // TestTextFormatterLevelText verifies level truncation and padding
@@ -222,21 +277,6 @@ func TestTextFormatterLevelText(t *testing.T) {
 			}
 		})
 	}
-}
-
-// TestTextFormatterDisableTimestamp verifies that DisableTimestamp
-// suppresses timestamps even when colored output is enabled.
-func TestTextFormatterDisableTimestamp(t *testing.T) {
-	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	tf := &TextFormatter{
-		DisableTimestamp: true,
-		ForceColors:      true,
-		FullTimestamp:    true,
-	}
-
-	b, err := tf.Format(&Entry{Time: ts})
-	require.NoError(t, err)
-	assert.NotContains(t, string(b), ts.Format(time.RFC3339))
 }
 
 // TestTextFormatterNewlineBehavior verifies that colored formatting trims
