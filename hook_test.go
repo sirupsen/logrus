@@ -234,6 +234,61 @@ func TestAddHookRace2(t *testing.T) {
 	}
 }
 
+// TestHookModifyEntryRace verifies that hooks can modify entry data
+// safely while the same entry is used concurrently for logging and
+// deriving new entries.
+func TestHookModifyEntryRace(t *testing.T) {
+	logger := New()
+	logger.SetOutput(io.Discard)
+	hook := new(ModifyHook)
+	logger.AddHook(hook)
+	entry := logger.WithField("context", "clue")
+
+	var (
+		wg    sync.WaitGroup
+		mtx   sync.Mutex
+		start bool
+	)
+
+	cond := sync.NewCond(&mtx)
+
+	wg.Add(100)
+
+	for range 50 {
+		go func() {
+			cond.L.Lock()
+			for !start {
+				cond.Wait()
+			}
+			cond.L.Unlock()
+			for range 100 {
+				entry.Info("info")
+			}
+			wg.Done()
+		}()
+	}
+
+	for range 50 {
+		go func() {
+			cond.L.Lock()
+			for !start {
+				cond.Wait()
+			}
+			cond.L.Unlock()
+			for range 100 {
+				entry.WithField("another field", "with some data").Info("info")
+			}
+			wg.Done()
+		}()
+	}
+
+	cond.L.Lock()
+	start = true
+	cond.L.Unlock()
+	cond.Broadcast()
+	wg.Wait()
+}
+
 type HookCallFunc struct {
 	F func()
 }
