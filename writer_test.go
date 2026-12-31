@@ -3,6 +3,7 @@ package logrus_test
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -138,6 +139,21 @@ func TestWriterLevels(t *testing.T) {
 			assert.Equal(t, tc.fields, entry.Data)
 		})
 	}
+}
+
+// TestWriterError verifies that errors reading from the pipe are logged.
+func TestWriterError(t *testing.T) {
+	logger, hook := test.NewNullLogger()
+	writer := logger.Writer()
+	defer func() { _ = writer.Close() }()
+
+	require.NoError(t, writer.CloseWithError(errors.New("test error")))
+	require.Eventually(t, func() bool { return len(hook.AllEntries()) == 1 }, 5*time.Second, 10*time.Millisecond)
+
+	entry := hook.LastEntry()
+	require.NotNil(t, entry)
+	assert.Equal(t, logrus.ErrorLevel, entry.Level)
+	assert.Equal(t, "Error while reading from Writer: test error", entry.Message)
 }
 
 func TestWriterSplitNewlines(t *testing.T) {
