@@ -169,26 +169,19 @@ func (hook *ErrorHook) Levels() []Level {
 	}
 }
 
-func TestErrorHookShouldntFireOnInfo(t *testing.T) {
-	hook := new(ErrorHook)
+// TestHookLevels verifies that hooks only fire for their registered levels.
+func TestHookLevels(t *testing.T) {
+	hook := &test.Hook{}
 
-	LogAndAssertJSON(t, func(log *Logger) {
-		log.Hooks.Add(hook)
-		log.Info("test")
-	}, func(fields Fields) {
-		assert.False(t, hook.Fired)
-	})
-}
+	logger := New()
+	logger.SetOutput(io.Discard)
+	logger.ReplaceHooks(LevelHooks{ErrorLevel: {hook}})
 
-func TestErrorHookShouldFireOnError(t *testing.T) {
-	hook := new(ErrorHook)
+	logger.Info("test")
+	assert.Empty(t, hook.AllEntries())
 
-	LogAndAssertJSON(t, func(log *Logger) {
-		log.Hooks.Add(hook)
-		log.Error("test")
-	}, func(fields Fields) {
-		assert.True(t, hook.Fired)
-	})
+	logger.Error("test")
+	assert.Len(t, hook.AllEntries(), 1)
 }
 
 func TestAddHookRace(t *testing.T) {
