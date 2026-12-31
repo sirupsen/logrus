@@ -311,6 +311,10 @@ func (entry *Entry) logln(level Level, panicAfter bool, args ...any) {
 func (entry *Entry) log(level Level, panicAfter bool, msg string) {
 	newEntry := entry.dup()
 	newEntry.Data = maps.Clone(entry.Data)
+	if newEntry.Data == nil {
+		// Make sure that hooks and formatters can add fields to the entry.
+		newEntry.Data = make(Fields)
+	}
 
 	if newEntry.Time.IsZero() {
 		newEntry.Time = time.Now()
