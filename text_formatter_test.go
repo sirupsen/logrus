@@ -17,165 +17,112 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestTextFormatterOutput(t *testing.T) {
-	var buf bytes.Buffer
-
-	tf := &TextFormatter{
-		DisableColors:    true,
-		DisableTimestamp: true,
-	}
-
-	logger := New()
-	logger.SetOutput(&buf)
-	logger.SetFormatter(tf)
+// TestTextFormatterFieldValues verifies field value formatting,
+// including quoting, escaping, and precedence of quoting options.
+func TestTextFormatterFieldValues(t *testing.T) {
+	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
 	tests := []struct {
-		value    string
-		expected string
+		doc   string
+		value any
+		want  string
+		raw   string
 	}{
-		{`foo`, "level=info test=foo\n"},
+		{doc: "empty", value: "", want: "", raw: ""},
+		{doc: "string", value: "abcd", want: "abcd", raw: "abcd"},
+		{doc: "version", value: "v1.0", want: "v1.0", raw: "v1.0"},
+		{doc: "digits", value: "1234567890", want: "1234567890", raw: "1234567890"},
+		{doc: "path", value: "/foobar", want: "/foobar", raw: "/foobar"},
+		{doc: "underscore", value: "foo_bar", want: "foo_bar", raw: "foo_bar"},
+		{doc: "at", value: "foo@bar", want: "foo@bar", raw: "foo@bar"},
+		{doc: "caret", value: "foobar^", want: "foobar^", raw: "foobar^"},
+		{doc: "safe punctuation", value: "+/-_^@f.oobar", want: "+/-_^@f.oobar", raw: "+/-_^@f.oobar"},
+		{doc: "newline", value: "foo\n\rbar", want: `"foo\n\rbar"`, raw: "foo\n\rbar"},
+		{doc: "dollar", value: "foobar$", want: `"foobar$"`, raw: "foobar$"},
+		{doc: "ampersand", value: "&foobar", want: `"&foobar"`, raw: "&foobar"},
+		{doc: "space", value: "x y", want: `"x y"`, raw: "x y"},
+		{doc: "comma", value: "x,y", want: `"x,y"`, raw: "x,y"},
+		{doc: "double quote", value: `ba"r`, want: `"ba\"r"`, raw: `ba"r`},
+		{doc: "single quote", value: "ba'r", want: `"ba'r"`, raw: "ba'r"},
+		{doc: "true", value: true, want: "true", raw: "true"},
+		{doc: "false", value: false, want: "false", raw: "false"},
+		{doc: "int", value: 0, want: "0", raw: "0"},
+		{doc: "int64", value: int64(-123), want: "-123", raw: "-123"},
+		{doc: "uint64", value: uint64(123), want: "123", raw: "123"},
+		{doc: "float64", value: float64(3.14), want: "3.14", raw: "3.14"},
+		{doc: "bytes", value: []byte("abcd"), want: "abcd", raw: "abcd"},
+		{doc: "bytes with space", value: []byte("x y"), want: `"x y"`, raw: "x y"},
+		{doc: "error", value: errors.New("invalid"), want: "invalid", raw: "invalid"},
+		{doc: "error with space", value: errors.New("invalid argument"), want: `"invalid argument"`, raw: "invalid argument"},
+		{doc: "error with punctuation", value: errors.New("error: something went wrong"), want: `"error: something went wrong"`, raw: "error: something went wrong"},
+		{doc: "time", value: ts, want: strconv.Quote(ts.String()), raw: ts.String()},
 	}
 
 	for _, tc := range tests {
-		buf.Reset()
-		logger.WithField("test", tc.value).Info("")
-
-		if buf.String() != tc.expected {
-			t.Errorf("formatting expected for %q (result was %q instead of %q)", tc.value, buf.String(), tc.expected)
-		}
-	}
-}
-
-func TestTextFormatterQuoting(t *testing.T) {
-	var buf bytes.Buffer
-
-	tf := &TextFormatter{DisableColors: true}
-
-	logger := New()
-	logger.SetOutput(&buf)
-	logger.SetFormatter(tf)
-
-	checkQuoting := func(q bool, value any) {
-		buf.Reset()
-		logger.WithField("test", value).Info("")
-
-		_, after, _ := bytes.Cut(buf.Bytes(), []byte("test="))
-		cont := bytes.Contains(after, []byte("\""))
-		if cont != q {
-			if q {
-				t.Errorf("quoting expected for: %#v", value)
-			} else {
-				t.Errorf("quoting not expected for: %#v", value)
+		t.Run(tc.doc, func(t *testing.T) {
+			variants := []struct {
+				doc              string
+				forceQuote       bool
+				disableQuote     bool
+				quoteEmptyFields bool
+				want             string
+			}{
+				{
+					doc:  "default",
+					want: tc.want,
+				},
+				{
+					doc:              "quote empty",
+					quoteEmptyFields: true,
+					want:             tc.want,
+				},
+				{
+					doc:        "force quote",
+					forceQuote: true,
+					want:       strconv.Quote(tc.raw),
+				},
+				{
+					doc:          "force and disable quote",
+					forceQuote:   true,
+					disableQuote: true,
+					want:         strconv.Quote(tc.raw),
+				},
+				{
+					doc:          "disable quote",
+					disableQuote: true,
+					want:         tc.raw,
+				},
 			}
-		}
-	}
 
-	checkQuoting(false, "")
-	checkQuoting(false, "abcd")
-	checkQuoting(false, "v1.0")
-	checkQuoting(false, "1234567890")
-	checkQuoting(false, "/foobar")
-	checkQuoting(false, "foo_bar")
-	checkQuoting(false, "foo@bar")
-	checkQuoting(false, "foobar^")
-	checkQuoting(false, "+/-_^@f.oobar")
-	checkQuoting(true, "foo\n\rbar")
-	checkQuoting(true, "foobar$")
-	checkQuoting(true, "&foobar")
-	checkQuoting(true, "x y")
-	checkQuoting(true, "x,y")
+			for _, variant := range variants {
+				t.Run(variant.doc, func(t *testing.T) {
+					f := &TextFormatter{
+						DisableColors:    true,
+						DisableTimestamp: true,
+						ForceQuote:       variant.forceQuote,
+						DisableQuote:     variant.disableQuote,
+						QuoteEmptyFields: variant.quoteEmptyFields,
+					}
 
-	// New/explicit: bool fast path (never needs quoting unless forced).
-	checkQuoting(false, true)
-	checkQuoting(false, false)
+					want := variant.want
+					if variant.quoteEmptyFields && tc.raw == "" {
+						want = `""`
+					}
 
-	// New/explicit: numeric fast path (never needs quoting unless forced).
-	checkQuoting(false, 0)
-	checkQuoting(false, int64(-123))
-	checkQuoting(false, uint64(123))
-	checkQuoting(false, float64(3.14))
+					b, err := f.Format(&Entry{
+						Level: InfoLevel,
+						Data:  Fields{"test": tc.value},
+					})
+					require.NoError(t, err)
 
-	// New/explicit: []byte fast path.
-	checkQuoting(false, []byte("abcd"))
-	checkQuoting(true, []byte("x y"))
-
-	// Error path (string fast path via Error()).
-	checkQuoting(false, errors.New("invalid"))
-	checkQuoting(true, errors.New("invalid argument"))
-
-	// Test for quoting empty fields.
-	tf.QuoteEmptyFields = true
-	checkQuoting(true, "")
-	checkQuoting(false, "abcd")
-	checkQuoting(true, "foo\n\rbar")
-	checkQuoting(true, errors.New("invalid argument"))
-
-	// New/explicit: QuoteEmptyFields shouldn't affect non-empty primitives.
-	checkQuoting(false, 0)
-	checkQuoting(false, true)
-	checkQuoting(false, []byte("abcd"))
-
-	// Test forcing quotes.
-	tf.ForceQuote = true
-	checkQuoting(true, "")
-	checkQuoting(true, "abcd")
-	checkQuoting(true, "foo\n\rbar")
-	checkQuoting(true, errors.New("invalid argument"))
-
-	// New/explicit: ForceQuote should quote numeric/bool/[]byte too.
-	checkQuoting(true, 0)
-	checkQuoting(true, true)
-	checkQuoting(true, []byte("abcd"))
-
-	// Test forcing quotes when also disabling them.
-	tf.DisableQuote = true
-	checkQuoting(true, "")
-	checkQuoting(true, "abcd")
-	checkQuoting(true, "foo\n\rbar")
-	checkQuoting(true, errors.New("invalid argument"))
-
-	// Test disabling quotes
-	tf.ForceQuote = false
-	tf.QuoteEmptyFields = false
-	checkQuoting(false, "")
-	checkQuoting(false, "abcd")
-	checkQuoting(false, "foo\n\rbar")
-	checkQuoting(false, errors.New("invalid argument"))
-
-	// New/explicit: DisableQuote should keep primitives unquoted.
-	checkQuoting(false, 0)
-	checkQuoting(false, true)
-	checkQuoting(false, []byte("x y"))
-}
-
-func TestTextFormatterEscaping(t *testing.T) {
-	var buf bytes.Buffer
-
-	tf := &TextFormatter{DisableColors: true}
-
-	logger := New()
-	logger.SetOutput(&buf)
-	logger.SetFormatter(tf)
-
-	ts := time.Now()
-
-	tests := []struct {
-		value    any
-		expected string
-	}{
-		{`ba"r`, `ba\"r`},
-		{`ba'r`, `ba'r`},
-		{ts, fmt.Sprintf("\"%s\"", ts.String())},
-		{errors.New("error: something went wrong"), "\"error: something went wrong\""},
-	}
-
-	for _, tc := range tests {
-		buf.Reset()
-		logger.WithField("test", tc.value).Info("")
-
-		if !bytes.Contains(buf.Bytes(), []byte(tc.expected)) {
-			t.Errorf("escaping expected for %q (result was %q instead of %q)", tc.value, buf.String(), tc.expected)
-		}
+					level := "info"
+					if variant.forceQuote {
+						level = `"info"`
+					}
+					assert.Equal(t, "level="+level+" test="+want+"\n", string(b))
+				})
+			}
+		})
 	}
 }
 
