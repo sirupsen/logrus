@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"os/exec"
 	"testing"
 
 	"github.com/sirupsen/logrus"
@@ -245,6 +246,37 @@ func TestLoggerIsLevelEnabled(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestLoggerSetNoLock verifies that logging works with locking disabled.
+func TestLoggerSetNoLock(t *testing.T) {
+	logger, hook := test.NewNullLogger()
+	logger.SetNoLock()
+
+	logger.Info("test")
+
+	entries := hook.AllEntries()
+	require.Len(t, entries, 1)
+	assert.Equal(t, "test", entries[0].Message)
+}
+
+// TestLoggerExit verifies that Exit falls back to os.Exit when no
+// custom ExitFunc is configured.
+func TestLoggerExit(t *testing.T) {
+	if reexecTest(t, "exit", func(t *testing.T) {
+		logger := logrus.New()
+		logger.ExitFunc = nil
+		logger.Exit(23)
+	}) {
+		return
+	}
+
+	cmd := reexecCommand(t, "exit")
+	out, err := cmd.CombinedOutput()
+
+	var ee *exec.ExitError
+	require.ErrorAs(t, err, &ee, "child output: %s", out)
+	assert.Equal(t, 23, ee.ExitCode())
 }
 
 func TestLoggerPooledEntryDataIsReset(t *testing.T) {
