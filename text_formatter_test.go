@@ -143,16 +143,19 @@ func TestTextFormatterFieldValues(t *testing.T) {
 	}
 }
 
-// TestTextFormatterTimestamp verifies timestamp formatting and suppression
-// in both plain and colored output.
+// TestTextFormatterTimestamp verifies timestamp formatting, suppression,
+// and collisions with user fields in both plain and colored output.
 func TestTextFormatterTimestamp(t *testing.T) {
 	ts := time.Date(2026, 1, 2, 3, 4, 5, 123456789, time.UTC)
 
 	tests := []struct {
-		doc     string
-		format  string
-		disable bool
-		want    string
+		doc       string
+		format    string
+		disable   bool
+		fieldMap  FieldMap
+		fields    Fields
+		want      string
+		wantField string
 	}{
 		{
 			doc:  "default",
@@ -172,6 +175,32 @@ func TestTextFormatterTimestamp(t *testing.T) {
 			doc:     "disabled",
 			disable: true,
 		},
+		{
+			doc:       "timestamp collision",
+			fields:    Fields{"time": "user time"},
+			want:      "2026-01-02T03:04:05Z",
+			wantField: "fields.time",
+		},
+		{
+			doc:       "timestamp disabled with user field",
+			disable:   true,
+			fields:    Fields{"time": "user time"},
+			wantField: "time",
+		},
+		{
+			doc:       "remapped timestamp collision",
+			fieldMap:  FieldMap{FieldKeyTime: "@timestamp"},
+			fields:    Fields{"@timestamp": "user time"},
+			want:      "2026-01-02T03:04:05Z",
+			wantField: "fields.@timestamp",
+		},
+		{
+			doc:       "remapped timestamp disabled with user field",
+			disable:   true,
+			fieldMap:  FieldMap{FieldKeyTime: "@timestamp"},
+			fields:    Fields{"@timestamp": "user time"},
+			wantField: "@timestamp",
+		},
 	}
 
 	for _, tc := range tests {
@@ -184,12 +213,13 @@ func TestTextFormatterTimestamp(t *testing.T) {
 						DisableTimestamp: tc.disable,
 						FullTimestamp:    true,
 						TimestampFormat:  tc.format,
+						FieldMap:         tc.fieldMap,
 					}
-
 					b, err := f.Format(&Entry{
 						Level:   InfoLevel,
 						Time:    ts,
 						Message: "test",
+						Data:    tc.fields,
 					})
 					require.NoError(t, err)
 
@@ -198,14 +228,20 @@ func TestTextFormatterTimestamp(t *testing.T) {
 						if !tc.disable {
 							want += "[" + tc.want + "]"
 						}
-						want += fmt.Sprintf(" %-44s \n", "test")
-						assert.Equal(t, want, string(b))
-					} else {
-						want := "level=info msg=test\n"
-						if !tc.disable {
-							want = "time=" + strconv.Quote(tc.want) + " " + want
+						want += fmt.Sprintf(" %-44s ", "test")
+						if tc.wantField != "" {
+							want += fmt.Sprintf(" \x1b[36m%s\x1b[0m=\"user time\"", tc.wantField)
 						}
-						assert.Equal(t, want, string(b))
+						assert.Equal(t, want+"\n", string(b))
+					} else {
+						want := "level=info msg=test"
+						if !tc.disable {
+							want = tc.fieldMap.resolve(FieldKeyTime) + "=" + strconv.Quote(tc.want) + " " + want
+						}
+						if tc.wantField != "" {
+							want += " " + tc.wantField + `="user time"`
+						}
+						assert.Equal(t, want+"\n", string(b))
 					}
 				})
 			}
