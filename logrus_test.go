@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -390,60 +391,8 @@ func TestLoggingRace(t *testing.T) {
 	wg.Wait()
 }
 
-func TestLoggingRaceWithHooksOnEntry(t *testing.T) {
-	logger := New()
-	logger.SetOutput(io.Discard)
-	hook := new(ModifyHook)
-	logger.AddHook(hook)
-	entry := logger.WithField("context", "clue")
-
-	var (
-		wg    sync.WaitGroup
-		mtx   sync.Mutex
-		start bool
-	)
-
-	cond := sync.NewCond(&mtx)
-
-	wg.Add(100)
-
-	for range 50 {
-		go func() {
-			cond.L.Lock()
-			for !start {
-				cond.Wait()
-			}
-			cond.L.Unlock()
-			for range 100 {
-				entry.Info("info")
-			}
-			wg.Done()
-		}()
-	}
-
-	for range 50 {
-		go func() {
-			cond.L.Lock()
-			for !start {
-				cond.Wait()
-			}
-			cond.L.Unlock()
-			for range 100 {
-				entry.WithField("another field", "with some data").Info("info")
-			}
-			wg.Done()
-		}()
-	}
-
-	cond.L.Lock()
-	start = true
-	cond.L.Unlock()
-	cond.Broadcast()
-	wg.Wait()
-}
-
 func TestReplaceHooks(t *testing.T) {
-	old, cur := &TestHook{}, &TestHook{}
+	old, cur := new(test.Hook), new(test.Hook)
 
 	logger := New()
 	logger.SetOutput(io.Discard)
@@ -455,12 +404,14 @@ func TestReplaceHooks(t *testing.T) {
 
 	logger.Info("test")
 
-	assert.False(t, old.Fired)
-	assert.True(t, cur.Fired)
+	assert.Empty(t, old.AllEntries())
+	assert.Len(t, cur.AllEntries(), 1)
 
 	logger.ReplaceHooks(replaced)
 	logger.Info("test")
-	assert.True(t, old.Fired)
+
+	assert.Len(t, old.AllEntries(), 1)
+	assert.Len(t, cur.AllEntries(), 1)
 }
 
 // Implements io.Writer using channels for synchronization, so we can wait on
