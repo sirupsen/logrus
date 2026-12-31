@@ -38,6 +38,10 @@ func (funcError) Error() string { return "boom" }
 
 type contextKeyType string
 
+type partialErrorFormatter struct{ err error }
+
+func (f partialErrorFormatter) Format(*logrus.Entry) ([]byte, error) { return []byte("partial"), f.err }
+
 // TestEntryNilData verifies that entries with nil Data support field
 // derivation and logging, including fields added by hooks.
 func TestEntryNilData(t *testing.T) {
@@ -738,4 +742,61 @@ func TestEntryDataIsMutable(t *testing.T) {
 		"two":   2,
 		"three": 3,
 	}, hook.Entries[1].Data)
+}
+
+// TestEntrySerialization verifies that Bytes and String return the
+// formatted entry and propagate formatting errors. Unlike Bytes,
+// String discards partial output when formatting fails.
+func TestEntrySerialization(t *testing.T) {
+	logger := logrus.New()
+	formatErr := errors.New("formatting failed")
+
+	tests := []struct {
+		doc        string
+		formatter  logrus.Formatter
+		wantBytes  string
+		wantString string
+		wantErr    error
+	}{
+		{
+			doc: "success",
+			formatter: &logrus.TextFormatter{
+				DisableColors:    true,
+				DisableTimestamp: true,
+			},
+			wantBytes:  "level=info msg=test key=value\n",
+			wantString: "level=info msg=test key=value\n",
+		},
+		{
+			doc:       "formatting error",
+			formatter: partialErrorFormatter{err: formatErr},
+			wantBytes: "partial",
+			wantErr:   formatErr,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			logger.SetFormatter(tc.formatter)
+
+			entry := &logrus.Entry{
+				Logger:  logger,
+				Level:   logrus.InfoLevel,
+				Message: "test",
+				Data:    logrus.Fields{"key": "value"},
+			}
+
+			t.Run("Bytes", func(t *testing.T) {
+				got, err := entry.Bytes()
+				require.ErrorIs(t, err, tc.wantErr)
+				assert.Equal(t, tc.wantBytes, string(got))
+			})
+
+			t.Run("String", func(t *testing.T) {
+				got, err := entry.String()
+				require.ErrorIs(t, err, tc.wantErr)
+				assert.Equal(t, tc.wantString, got)
+			})
+		})
+	}
 }
