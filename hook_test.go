@@ -13,8 +13,21 @@ import (
 
 	. "github.com/sirupsen/logrus"
 	"github.com/sirupsen/logrus/hooks/test"
-	. "github.com/sirupsen/logrus/internal/testutils"
 )
+
+// hookFunc implements Hook by calling a function for all log levels.
+type hookFunc func(*Entry) error
+
+func (h hookFunc) Levels() []Level         { return AllLevels }
+func (h hookFunc) Fire(entry *Entry) error { return h(entry) }
+
+// leveledHook restricts a hookFunc to the specified log levels.
+type leveledHook struct {
+	hookFunc
+	levels []Level
+}
+
+func (h leveledHook) Levels() []Level { return h.levels }
 
 // RecordingFormatter is a test helper that implements Formatter and
 // records information about the last formatted Entry.
@@ -40,59 +53,50 @@ func TestHookFires(t *testing.T) {
 	assert.Len(t, hook.AllEntries(), 1)
 }
 
-type ModifyHook struct {
-	Calls atomic.Int64
-}
-
-func (hook *ModifyHook) Fire(entry *Entry) error {
-	hook.Calls.Add(1)
-	entry.Data["wow"] = "whale"
-	return nil
-}
-
-func (hook *ModifyHook) Levels() []Level {
-	return []Level{
-		TraceLevel,
-		DebugLevel,
-		InfoLevel,
-		WarnLevel,
-		ErrorLevel,
-		FatalLevel,
-		PanicLevel,
-	}
-}
-
+// TestHookCanModifyEntry verifies that modifications made by a hook
+// are preserved when the entry is passed to the formatter.
 func TestHookCanModifyEntry(t *testing.T) {
-	hook := new(ModifyHook)
+	formatter := &RecordingFormatter{}
+	logger := New()
+	logger.SetOutput(discardWriter{io.Discard})
+	logger.SetFormatter(formatter)
+	logger.AddHook(hookFunc(func(entry *Entry) error {
+		entry.Data["wow"] = "whale"
+		return nil
+	}))
 
-	LogAndAssertJSON(t, func(log *Logger) {
-		log.Hooks.Add(hook)
-		log.WithField("wow", "elephant").Print("test")
-	}, func(fields Fields) {
-		assert.Equal(t, "whale", fields["wow"])
-	})
+	logger.WithField("wow", "elephant").Print("test")
+
+	assert.Equal(t, int64(1), formatter.Calls.Load())
+	assert.Equal(t, Fields{"wow": "whale"}, formatter.EntryData)
 }
 
+// TestCanFireMultipleHooks verifies that multiple hooks are fired
+// and that entry modifications are visible to subsequent hooks
+// and the formatter.
 func TestCanFireMultipleHooks(t *testing.T) {
-	hook1 := new(ModifyHook)
-	hook2 := new(test.Hook)
+	formatter := &RecordingFormatter{}
 
-	LogAndAssertJSON(t, func(log *Logger) {
-		log.AddHook(hook1)
-		log.AddHook(hook2)
-		log.WithField("wow", "elephant").Print("test")
-	}, func(fields Fields) {
-		assert.Equal(t, "whale", fields["wow"])
-		assert.Len(t, hook2.AllEntries(), 1)
-	})
-}
+	logger := New()
+	logger.SetOutput(discardWriter{io.Discard})
+	logger.SetFormatter(formatter)
+	logger.AddHook(hookFunc(func(entry *Entry) error {
+		entry.Data["wow"] = "whale"
+		return nil
+	}))
 
-type SingleLevelModifyHook struct {
-	ModifyHook
-}
+	var calls int
+	logger.AddHook(hookFunc(func(entry *Entry) error {
+		calls++
+		assert.Equal(t, Fields{"wow": "whale"}, entry.Data)
+		return nil
+	}))
 
-func (h *SingleLevelModifyHook) Levels() []Level {
-	return []Level{InfoLevel}
+	logger.WithField("wow", "elephant").Print("test")
+
+	assert.Equal(t, 1, calls)
+	assert.Equal(t, int64(1), formatter.Calls.Load())
+	assert.Equal(t, Fields{"wow": "whale"}, formatter.EntryData)
 }
 
 // TestHookEntryIsPristine tests that each log gets a pristine copy of Entry,
@@ -101,27 +105,36 @@ func (h *SingleLevelModifyHook) Levels() []Level {
 // Regression test for https://github.com/sirupsen/logrus/issues/795
 func TestHookEntryIsPristine(t *testing.T) {
 	formatter := &RecordingFormatter{}
-	hook := &SingleLevelModifyHook{}
+
 	l := New()
-	l.SetOutput(io.Discard)
+	l.SetOutput(discardWriter{io.Discard})
 	l.SetFormatter(formatter)
-	l.AddHook(hook)
+
+	var calls int
+	l.AddHook(leveledHook{
+		levels: []Level{InfoLevel},
+		hookFunc: func(entry *Entry) error {
+			calls++
+			entry.Data["wow"] = "whale"
+			return nil
+		},
+	})
 
 	// Initial message should have a pristine copy of Entry.
 	l.Error("first")
-	assert.Equal(t, int64(0), hook.Calls.Load())
+	assert.Zero(t, calls)
 	assert.Equal(t, int64(1), formatter.Calls.Load())
 	require.Empty(t, formatter.EntryData)
 
-	// Info message modifies data through SingleLevelModifyHook
+	// Info message modifies data through the hook.
 	l.Info("second")
-	assert.Equal(t, int64(1), hook.Calls.Load())
+	assert.Equal(t, 1, calls)
 	assert.Equal(t, int64(2), formatter.Calls.Load())
 	require.Equal(t, Fields{"wow": "whale"}, formatter.EntryData)
 
 	// Should have a pristine copy of Entry.
 	l.Error("third")
-	assert.Equal(t, int64(1), hook.Calls.Load())
+	assert.Equal(t, 1, calls)
 	assert.Equal(t, int64(3), formatter.Calls.Load())
 	require.Empty(t, formatter.EntryData)
 }
@@ -132,7 +145,10 @@ func TestHookLevels(t *testing.T) {
 
 	logger := New()
 	logger.SetOutput(io.Discard)
-	logger.ReplaceHooks(LevelHooks{ErrorLevel: {hook}})
+	logger.AddHook(leveledHook{
+		levels:   []Level{ErrorLevel},
+		hookFunc: hook.Fire,
+	})
 
 	logger.Info("test")
 	assert.Empty(t, hook.AllEntries())
@@ -193,8 +209,10 @@ func TestAddHookRace2(t *testing.T) {
 func TestHookModifyEntryRace(t *testing.T) {
 	logger := New()
 	logger.SetOutput(io.Discard)
-	hook := new(ModifyHook)
-	logger.AddHook(hook)
+	logger.AddHook(hookFunc(func(entry *Entry) error {
+		entry.Data["wow"] = "whale"
+		return nil
+	}))
 	entry := logger.WithField("context", "clue")
 
 	var (
@@ -242,28 +260,16 @@ func TestHookModifyEntryRace(t *testing.T) {
 	wg.Wait()
 }
 
-type HookCallFunc struct {
-	F func()
-}
-
-func (h *HookCallFunc) Levels() []Level {
-	return AllLevels
-}
-
-func (h *HookCallFunc) Fire(e *Entry) error {
-	h.F()
-	return nil
-}
-
 func TestHookFireOrder(t *testing.T) {
-	checkers := []string{}
+	var checkers []string
 	h := LevelHooks{}
-	h.Add(&HookCallFunc{F: func() { checkers = append(checkers, "first hook") }})
-	h.Add(&HookCallFunc{F: func() { checkers = append(checkers, "second hook") }})
-	h.Add(&HookCallFunc{F: func() { checkers = append(checkers, "third hook") }})
 
-	if err := h.Fire(InfoLevel, &Entry{}); err != nil {
-		t.Error("unexpected error:", err)
+	for _, name := range []string{"first hook", "second hook", "third hook"} {
+		h.Add(hookFunc(func(*Entry) error {
+			checkers = append(checkers, name)
+			return nil
+		}))
 	}
+	require.NoError(t, h.Fire(InfoLevel, &Entry{}))
 	require.Equal(t, []string{"first hook", "second hook", "third hook"}, checkers)
 }
