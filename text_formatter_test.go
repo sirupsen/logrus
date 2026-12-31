@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestFormatting(t *testing.T) {
+func TestTextFormatterOutput(t *testing.T) {
 	var buf bytes.Buffer
 
 	tf := &TextFormatter{
@@ -46,7 +46,7 @@ func TestFormatting(t *testing.T) {
 	}
 }
 
-func TestQuoting(t *testing.T) {
+func TestTextFormatterQuoting(t *testing.T) {
 	var buf bytes.Buffer
 
 	tf := &TextFormatter{DisableColors: true}
@@ -148,7 +148,7 @@ func TestQuoting(t *testing.T) {
 	checkQuoting(false, []byte("x y"))
 }
 
-func TestEscaping(t *testing.T) {
+func TestTextFormatterEscaping(t *testing.T) {
 	var buf bytes.Buffer
 
 	tf := &TextFormatter{DisableColors: true}
@@ -179,9 +179,9 @@ func TestEscaping(t *testing.T) {
 	}
 }
 
-// TestTimestampFormat verifies that TextFormatter honors TimestampFormat
+// TestTextFormatterTimestampFormat verifies that TextFormatter honors TimestampFormat
 // and defaults to RFC3339 when no format is specified.
-func TestTimestampFormat(t *testing.T) {
+func TestTextFormatterTimestampFormat(t *testing.T) {
 	ts := time.Date(2026, 1, 2, 3, 4, 5, 123456789, time.UTC)
 
 	for _, format := range []string{
@@ -206,7 +206,7 @@ func TestTimestampFormat(t *testing.T) {
 	}
 }
 
-func TestDisableLevelTruncation(t *testing.T) {
+func TestTextFormatterDisableLevelTruncation(t *testing.T) {
 	entry := &Entry{
 		Time:    time.Now(),
 		Message: "testing",
@@ -248,7 +248,7 @@ func TestDisableLevelTruncation(t *testing.T) {
 	checkDisableTruncation(false, InfoLevel)
 }
 
-func TestPadLevelText(t *testing.T) {
+func TestTextFormatterPadLevelText(t *testing.T) {
 	// A note for future maintainers / committers:
 	//
 	// This test denormalizes the level text as a part of its assertions.
@@ -334,9 +334,9 @@ func TestPadLevelText(t *testing.T) {
 	}
 }
 
-// TestDisableTimestampWithColoredOutput verifies that DisableTimestamp
+// TestTextFormatterDisableTimestamp verifies that DisableTimestamp
 // suppresses timestamps even when colored output is enabled.
-func TestDisableTimestampWithColoredOutput(t *testing.T) {
+func TestTextFormatterDisableTimestamp(t *testing.T) {
 	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	tf := &TextFormatter{
 		DisableTimestamp: true,
@@ -349,12 +349,12 @@ func TestDisableTimestampWithColoredOutput(t *testing.T) {
 	assert.NotContains(t, string(b), ts.Format(time.RFC3339))
 }
 
-// TestNewlineBehavior verifies that colored formatting trims exactly one
-// trailing newline to avoid adding an extra newline, consistent with the
-// standard library log package.
+// TestTextFormatterNewlineBehavior verifies that colored formatting trims
+// exactly one trailing newline to avoid adding an extra newline, consistent
+// with the standard library log package.
 //
 // TODO(thaJeztah): consider escaping embedded newlines and other control characters to prevent malformed log records and log injection.
-func TestNewlineBehavior(t *testing.T) {
+func TestTextFormatterNewlineBehavior(t *testing.T) {
 	tf := &TextFormatter{ForceColors: true}
 
 	for _, tc := range []struct {
@@ -558,7 +558,7 @@ func unsetEnv(t *testing.T, env string) {
 	}
 }
 
-func TestCustomSorting(t *testing.T) {
+func TestTextFormatterCustomSorting(t *testing.T) {
 	formatter := &TextFormatter{
 		DisableColors: true,
 		SortingFunc: func(keys []string) {
@@ -589,12 +589,12 @@ func TestCustomSorting(t *testing.T) {
 	require.True(t, strings.HasPrefix(string(b), "prefix="), "format output is %q", string(b))
 }
 
-// TestCustomSorting_FirstFormat tests that color and terminal settings
+// TestTextFormatterCustomSorting_FirstFormat tests that color and terminal settings
 // are performed on the first message, and the message is properly
 // formatted with default (fixedKeys) fields excluded.
 //
 // regression test for https://github.com/sirupsen/logrus/issues/1298
-func TestCustomSorting_FirstFormat(t *testing.T) {
+func TestTextFormatterCustomSorting_FirstFormat(t *testing.T) {
 	if !checkIfTerminal(os.Stderr) {
 		t.Skip("test requires a TTY")
 	}
@@ -642,7 +642,7 @@ func TestCustomSorting_FirstFormat(t *testing.T) {
 	}
 }
 
-func TestTextEntryFieldValueError(t *testing.T) {
+func TestTextFormatterFieldValueError(t *testing.T) {
 	t.Run("good value", func(t *testing.T) {
 		var buf bytes.Buffer
 		l := New()
@@ -842,7 +842,7 @@ func TestTextFormatterPanickingValue(t *testing.T) {
 // for "time", "msg", "level" and "logrus_error"; "func" and "file" must behave
 // the same way when the caller is reported, otherwise the reserved key is
 // emitted twice.
-func TestTextFormatterCallerFieldClash(t *testing.T) {
+func TestTextFormatterCallerFieldClashes(t *testing.T) {
 	newEntry := func(data Fields) *Entry {
 		return &Entry{
 			Logger:  New(),
@@ -927,9 +927,9 @@ func TestTextFormatterCallerFieldsWithoutCaller(t *testing.T) {
 	}
 }
 
-// TestTextFormatterQuotedValues verifies that quoting and escaping produce
+// TestTextFormatterQuotedValuesBufferCapacity verifies that quoting and escaping produce
 // identical output regardless of the available buffer capacity.
-func TestTextFormatterQuotedValues(t *testing.T) {
+func TestTextFormatterQuotedValuesBufferCapacity(t *testing.T) {
 	f := TextFormatter{DisableColors: true, DisableTimestamp: true}
 
 	for _, value := range []string{
