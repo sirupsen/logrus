@@ -14,44 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func formatJSONEntry(t *testing.T, formatter *logrus.JSONFormatter, fields logrus.Fields) map[string]any {
-	t.Helper()
-
-	var buf bytes.Buffer
-
-	logger := logrus.New()
-	logger.SetOutput(&buf)
-	logger.SetFormatter(formatter)
-
-	logger.WithFields(fields).Info("")
-
-	entry := make(map[string]any)
-	if err := json.Unmarshal(buf.Bytes(), &entry); err != nil {
-		t.Fatal("Unable to unmarshal formatted entry: ", err)
-	}
-	return entry
-}
-
-func TestErrorNotLost(t *testing.T) {
-	entry := formatJSONEntry(t, &logrus.JSONFormatter{}, logrus.Fields{
-		"error": errors.New("wild walrus"),
-	})
-
-	if entry["error"] != "wild walrus" {
-		t.Fatal("Error field not set")
-	}
-}
-
-func TestErrorNotLostOnFieldNotNamedError(t *testing.T) {
-	entry := formatJSONEntry(t, &logrus.JSONFormatter{}, logrus.Fields{
-		"omg": errors.New("wild walrus"),
-	})
-
-	if entry["omg"] != "wild walrus" {
-		t.Fatal("Error field not set")
-	}
-}
-
 func TestFieldsInNestedDictionary(t *testing.T) {
 	var buf bytes.Buffer
 
@@ -525,35 +487,52 @@ type jsonNilValueError struct{}
 
 func (jsonNilValueError) Error() string { return "" }
 
-// TestJSONFormatterPanickingError verifies a panicking Error method doesn't take
-// down the logging call, matching TextFormatter.
+// TestJSONFormatterError verifies that errors are serialized as strings
+// regardless of the field name, and that panicking Error methods are
+// recovered.
 //
+// regression test for https://github.com/sirupsen/logrus/issues/137
 // regression test for https://github.com/sirupsen/logrus/issues/1304
-func TestJSONFormatterPanickingError(t *testing.T) {
+func TestJSONFormatterError(t *testing.T) {
 	var (
 		nilErr      *jsonNilError
 		nilValueErr *jsonNilValueError
 	)
 
 	tests := []struct {
-		doc   string
-		value error
-		want  any
-
+		doc      string
+		key      string
+		value    error
+		want     any
 		skipTiny bool
 	}{
 		{
-			doc:   "error",
+			doc:   "error field",
+			key:   "error",
+			value: errors.New("wild walrus"),
+			want:  "wild walrus",
+		},
+		{
+			doc:   "arbitrary field",
+			key:   "omg",
+			value: errors.New("wild walrus"),
+			want:  "wild walrus",
+		},
+		{
+			doc:   "panicking error",
+			key:   "test",
 			value: jsonPanicError("boom"),
 			want:  "%!v(PANIC=Error method: boom)",
 		},
 		{
 			doc:   "nil pointer-receiver error",
+			key:   "test",
 			value: nilErr,
 			want:  nil,
 		},
 		{
 			doc:      "nil value-receiver error",
+			key:      "test",
 			value:    nilValueErr,
 			want:     nil,
 			skipTiny: true,
@@ -565,14 +544,17 @@ func TestJSONFormatterPanickingError(t *testing.T) {
 			if tc.skipTiny && runtime.Compiler == "tinygo" {
 				t.Skip("TinyGo does not panic when invoking a value-receiver method through a nil pointer")
 			}
-			entry := formatJSONEntry(t, &logrus.JSONFormatter{}, logrus.Fields{"test": tc.value})
-			got, ok := entry["test"]
-			if !ok {
-				t.Fatal("test field not set")
-			}
-			if got != tc.want {
-				t.Errorf("got %v, want %v", got, tc.want)
-			}
+			formatter := &logrus.JSONFormatter{}
+			b, err := formatter.Format(&logrus.Entry{
+				Data: logrus.Fields{tc.key: tc.value},
+			})
+			require.NoError(t, err)
+
+			var fields map[string]any
+			require.NoError(t, json.Unmarshal(b, &fields))
+
+			require.Contains(t, fields, tc.key)
+			assert.Equal(t, tc.want, fields[tc.key])
 		})
 	}
 }
