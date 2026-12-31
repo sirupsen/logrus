@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"runtime"
 	"testing"
 	"time"
@@ -534,4 +535,18 @@ func TestJSONFormatterError(t *testing.T) {
 			assert.Equal(t, tc.want, fields[tc.key])
 		})
 	}
+}
+
+// TestJSONFormatterEncodeError verifies that JSON encoding errors
+// are returned to the caller.
+func TestJSONFormatterEncodeError(t *testing.T) {
+	formatter := &logrus.JSONFormatter{}
+
+	b, err := formatter.Format(&logrus.Entry{
+		Data: logrus.Fields{"value": math.NaN()},
+	})
+
+	var target *json.UnsupportedValueError
+	require.ErrorAs(t, err, &target)
+	assert.Nil(t, b)
 }
