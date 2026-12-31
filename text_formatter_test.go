@@ -153,129 +153,72 @@ func TestTextFormatterTimestampFormat(t *testing.T) {
 	}
 }
 
-func TestTextFormatterDisableLevelTruncation(t *testing.T) {
-	entry := &Entry{
-		Time:    time.Now(),
-		Message: "testing",
-	}
-	checkDisableTruncation := func(disabled bool, level Level) {
-		tf := &TextFormatter{
-			DisableLevelTruncation: disabled,
-			ForceColors:            true,
-			DisableTimestamp:       true,
-		}
-		entry.Level = level
-		out, err := tf.Format(entry)
-		if err != nil {
-			t.Errorf("error formatting log entry: %s", err)
-		}
-		logLine := string(out)
-		if disabled {
-			expected := strings.ToUpper(level.String())
-			if !strings.Contains(logLine, expected) {
-				t.Errorf("level string expected to be %s when truncation disabled", expected)
-			}
-		} else {
-			expected := strings.ToUpper(level.String())
-			if len(level.String()) > 4 {
-				if strings.Contains(logLine, expected) {
-					t.Errorf("level string %s expected to be truncated to %s when truncation is enabled", expected, expected[0:4])
-				}
-			} else {
-				if !strings.Contains(logLine, expected) {
-					t.Errorf("level string expected to be %s when truncation is enabled and level string is below truncation threshold", expected)
-				}
-			}
-		}
-	}
-
-	checkDisableTruncation(true, DebugLevel)
-	checkDisableTruncation(true, InfoLevel)
-	checkDisableTruncation(false, ErrorLevel)
-	checkDisableTruncation(false, InfoLevel)
-}
-
-func TestTextFormatterPadLevelText(t *testing.T) {
-	// A note for future maintainers / committers:
-	//
-	// This test denormalizes the level text as a part of its assertions.
-	// Because of that, its not really a "unit test" of the PadLevelText functionality.
-	// So! Many apologies to the potential future person who has to rewrite this test
-	// when they are changing some completely unrelated functionality.
-	params := []struct {
-		name            string
-		level           Level
-		paddedLevelText string
+// TestTextFormatterLevelText verifies level truncation and padding
+// in colored output, including precedence of PadLevelText.
+func TestTextFormatterLevelText(t *testing.T) {
+	tests := []struct {
+		level     Level
+		truncated string
+		full      string
+		padded    string
 	}{
-		{
-			name:            "PanicLevel",
-			level:           PanicLevel,
-			paddedLevelText: "PANIC  ", // 2 extra spaces
-		},
-		{
-			name:            "FatalLevel",
-			level:           FatalLevel,
-			paddedLevelText: "FATAL  ", // 2 extra spaces
-		},
-		{
-			name:            "ErrorLevel",
-			level:           ErrorLevel,
-			paddedLevelText: "ERROR  ", // 2 extra spaces
-		},
-		{
-			name:  "WarnLevel",
-			level: WarnLevel,
-			// WARNING is already the max length, so we don't need to assert a paddedLevelText
-		},
-		{
-			name:            "DebugLevel",
-			level:           DebugLevel,
-			paddedLevelText: "DEBUG  ", // 2 extra spaces
-		},
-		{
-			name:            "TraceLevel",
-			level:           TraceLevel,
-			paddedLevelText: "TRACE  ", // 2 extra spaces
-		},
-		{
-			name:            "InfoLevel",
-			level:           InfoLevel,
-			paddedLevelText: "INFO   ", // 3 extra spaces
-		},
+		{level: PanicLevel, truncated: "PANI", full: "PANIC", padded: "PANIC  "},
+		{level: FatalLevel, truncated: "FATA", full: "FATAL", padded: "FATAL  "},
+		{level: ErrorLevel, truncated: "ERRO", full: "ERROR", padded: "ERROR  "},
+		{level: WarnLevel, truncated: "WARN", full: "WARNING", padded: "WARNING"},
+		{level: InfoLevel, truncated: "INFO", full: "INFO", padded: "INFO   "},
+		{level: DebugLevel, truncated: "DEBU", full: "DEBUG", padded: "DEBUG  "},
+		{level: TraceLevel, truncated: "TRAC", full: "TRACE", padded: "TRACE  "},
 	}
 
-	// We create a "default" TextFormatter to do a control test.
-	// We also create a TextFormatter with PadLevelText, which is the parameter we want to do our most relevant assertions against.
-	tfDefault := TextFormatter{ForceColors: true}
-	tfWithPadding := TextFormatter{ForceColors: true, PadLevelText: true}
-
-	for _, val := range params {
-		t.Run(val.name, func(t *testing.T) {
-			out, err := tfDefault.Format(&Entry{Level: val.level})
-			if err != nil {
-				t.Errorf("error formatting log entry: %s", err)
+	for _, tc := range tests {
+		t.Run(tc.level.String(), func(t *testing.T) {
+			variants := []struct {
+				doc                    string
+				disableLevelTruncation bool
+				padLevelText           bool
+				want                   string
+			}{
+				{
+					doc:  "default",
+					want: tc.truncated,
+				},
+				{
+					doc:                    "full",
+					disableLevelTruncation: true,
+					want:                   tc.full,
+				},
+				{
+					doc:          "padded",
+					padLevelText: true,
+					want:         tc.padded,
+				},
+				{
+					doc:                    "full and padded",
+					disableLevelTruncation: true,
+					padLevelText:           true,
+					want:                   tc.padded,
+				},
 			}
-			logLineDefault := string(out)
 
-			out, err = tfWithPadding.Format(&Entry{Level: val.level})
-			if err != nil {
-				t.Errorf("error formatting log entry: %s", err)
-			}
-			logLineWithPadding := string(out)
+			for _, variant := range variants {
+				t.Run(variant.doc, func(t *testing.T) {
+					f := &TextFormatter{
+						ForceColors:            true,
+						DisableTimestamp:       true,
+						DisableLevelTruncation: variant.disableLevelTruncation,
+						PadLevelText:           variant.padLevelText,
+					}
 
-			// Control: the level text should not be padded by default
-			if val.paddedLevelText != "" && strings.Contains(logLineDefault, val.paddedLevelText) {
-				t.Errorf("log line %q should not contain the padded level text %q by default", logLineDefault, val.paddedLevelText)
-			}
-
-			// Assertion: the level text should still contain the string representation of the level
-			if !strings.Contains(strings.ToLower(logLineWithPadding), val.level.String()) {
-				t.Errorf("log line %q should contain the level text %q when padding is enabled", logLineWithPadding, val.level.String())
-			}
-
-			// Assertion: the level text should be in its padded form now
-			if val.paddedLevelText != "" && !strings.Contains(logLineWithPadding, val.paddedLevelText) {
-				t.Errorf("log line %q should contain the padded level text %q when padding is enabled", logLineWithPadding, val.paddedLevelText)
+					b, err := f.Format(&Entry{
+						Level:   tc.level,
+						Message: "test",
+					})
+					require.NoError(t, err)
+					// Include both ANSI sequence boundaries to verify the exact
+					// level text, including truncation and padding.
+					assert.Contains(t, string(b), "m"+variant.want+"\x1b[0m")
+				})
 			}
 		})
 	}
