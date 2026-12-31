@@ -38,6 +38,24 @@ func (funcError) Error() string { return "boom" }
 
 type contextKeyType string
 
+// TestEntryNilData verifies that entries with nil Data support field
+// derivation and logging, including fields added by hooks.
+func TestEntryNilData(t *testing.T) {
+	logger, hook := test.NewNullLogger()
+	entry := &logrus.Entry{Logger: logger}
+
+	derived := entry.WithField("key", "value")
+	assert.Equal(t, logrus.Fields{"key": "value"}, derived.Data)
+	assert.Nil(t, entry.Data)
+
+	entry.Info("test")
+
+	require.Len(t, hook.Entries, 1)
+	assert.NotNil(t, hook.Entries[0].Data)
+	assert.Empty(t, hook.Entries[0].Data)
+	assert.Nil(t, entry.Data)
+}
+
 func TestEntryWithError(t *testing.T) {
 	expErr := fmt.Errorf("kaboom at layer %d", 4711)
 	logger, hook := test.NewNullLogger()
@@ -485,6 +503,28 @@ func TestEntryWithIncorrectField(t *testing.T) {
 
 	assert.Equal(t, `skipping unsupported field "func"`, getErr(t, &buf, eWithFunc))
 	assert.Equal(t, `skipping unsupported field "funcPtr"`, getErr(t, &buf, eWithFuncPtr))
+}
+
+// TestEntryMultipleIncorrectFields verifies that errors from unsupported
+// field values accumulate when deriving entries.
+func TestEntryMultipleIncorrectFields(t *testing.T) {
+	var buf bytes.Buffer
+
+	logger := logrus.New()
+	logger.SetFormatter(&logrus.JSONFormatter{})
+	logger.SetOutput(&buf)
+
+	entry := logger.WithField("first", func() {})
+	derived := entry.WithField("second", func() {})
+
+	assert.Equal(t,
+		`skipping unsupported field "first", skipping unsupported field "second"`,
+		getErr(t, &buf, derived))
+
+	// Deriving an entry must not modify the parent's error.
+	assert.Equal(t,
+		`skipping unsupported field "first"`,
+		getErr(t, &buf, entry))
 }
 
 func getErr(t *testing.T, buf *bytes.Buffer, entry *logrus.Entry) string {
