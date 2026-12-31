@@ -5,7 +5,6 @@ import (
 	"io"
 	"maps"
 	"sync"
-	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -29,20 +28,16 @@ type leveledHook struct {
 
 func (h leveledHook) Levels() []Level { return h.levels }
 
-// RecordingFormatter is a test helper that implements Formatter and
-// records information about the last formatted Entry.
-//
-// On every call to Format, it increments Calls and stores a shallow copy
-// of entry.Data in EntryData, overwriting any previous value. The formatted
-// output is the raw entry.Message as bytes.
-type RecordingFormatter struct {
-	Calls     atomic.Int64
-	EntryData Fields
+// recordingFormatter records the number of calls and a shallow copy
+// of the last formatted entry's data. It returns the raw message as bytes.
+type recordingFormatter struct {
+	calls     int
+	entryData Fields
 }
 
-func (f *RecordingFormatter) Format(entry *Entry) ([]byte, error) {
-	f.Calls.Add(1)
-	f.EntryData = maps.Clone(entry.Data)
+func (f *recordingFormatter) Format(entry *Entry) ([]byte, error) {
+	f.calls++
+	f.entryData = maps.Clone(entry.Data)
 	return []byte(entry.Message), nil
 }
 
@@ -56,7 +51,7 @@ func TestHookFires(t *testing.T) {
 // TestHookCanModifyEntry verifies that modifications made by a hook
 // are preserved when the entry is passed to the formatter.
 func TestHookCanModifyEntry(t *testing.T) {
-	formatter := &RecordingFormatter{}
+	formatter := &recordingFormatter{}
 	logger := New()
 	logger.SetOutput(discardWriter{io.Discard})
 	logger.SetFormatter(formatter)
@@ -67,15 +62,15 @@ func TestHookCanModifyEntry(t *testing.T) {
 
 	logger.WithField("wow", "elephant").Print("test")
 
-	assert.Equal(t, int64(1), formatter.Calls.Load())
-	assert.Equal(t, Fields{"wow": "whale"}, formatter.EntryData)
+	assert.Equal(t, 1, formatter.calls)
+	assert.Equal(t, Fields{"wow": "whale"}, formatter.entryData)
 }
 
 // TestCanFireMultipleHooks verifies that multiple hooks are fired
 // and that entry modifications are visible to subsequent hooks
 // and the formatter.
 func TestCanFireMultipleHooks(t *testing.T) {
-	formatter := &RecordingFormatter{}
+	formatter := &recordingFormatter{}
 
 	logger := New()
 	logger.SetOutput(discardWriter{io.Discard})
@@ -95,8 +90,8 @@ func TestCanFireMultipleHooks(t *testing.T) {
 	logger.WithField("wow", "elephant").Print("test")
 
 	assert.Equal(t, 1, calls)
-	assert.Equal(t, int64(1), formatter.Calls.Load())
-	assert.Equal(t, Fields{"wow": "whale"}, formatter.EntryData)
+	assert.Equal(t, 1, formatter.calls)
+	assert.Equal(t, Fields{"wow": "whale"}, formatter.entryData)
 }
 
 // TestHookEntryIsPristine tests that each log gets a pristine copy of Entry,
@@ -104,7 +99,7 @@ func TestCanFireMultipleHooks(t *testing.T) {
 //
 // Regression test for https://github.com/sirupsen/logrus/issues/795
 func TestHookEntryIsPristine(t *testing.T) {
-	formatter := &RecordingFormatter{}
+	formatter := &recordingFormatter{}
 
 	l := New()
 	l.SetOutput(discardWriter{io.Discard})
@@ -123,20 +118,20 @@ func TestHookEntryIsPristine(t *testing.T) {
 	// Initial message should have a pristine copy of Entry.
 	l.Error("first")
 	assert.Zero(t, calls)
-	assert.Equal(t, int64(1), formatter.Calls.Load())
-	require.Empty(t, formatter.EntryData)
+	assert.Equal(t, 1, formatter.calls)
+	require.Empty(t, formatter.entryData)
 
 	// Info message modifies data through the hook.
 	l.Info("second")
 	assert.Equal(t, 1, calls)
-	assert.Equal(t, int64(2), formatter.Calls.Load())
-	require.Equal(t, Fields{"wow": "whale"}, formatter.EntryData)
+	assert.Equal(t, 2, formatter.calls)
+	require.Equal(t, Fields{"wow": "whale"}, formatter.entryData)
 
 	// Should have a pristine copy of Entry.
 	l.Error("third")
 	assert.Equal(t, 1, calls)
-	assert.Equal(t, int64(3), formatter.Calls.Load())
-	require.Empty(t, formatter.EntryData)
+	assert.Equal(t, 3, formatter.calls)
+	require.Empty(t, formatter.entryData)
 }
 
 // TestHookLevels verifies that hooks only fire for their registered levels.
