@@ -8,6 +8,7 @@ import (
 	"github.com/sirupsen/logrus"
 	"github.com/sirupsen/logrus/hooks/writer"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestDifferentLevelsGoToDifferentWriters(t *testing.T) {
@@ -66,4 +67,19 @@ func TestHookReportsShortWrite(t *testing.T) {
 		err := hook.Fire(log.WithField("key", "value"))
 		assert.ErrorIs(t, err, io.ErrClosedPipe)
 	})
+}
+
+// TestHookReportsFormatError verifies that formatting errors are
+// returned without writing to the destination.
+func TestHookReportsFormatError(t *testing.T) {
+	var buf bytes.Buffer
+
+	logger := logrus.New()
+	logger.SetFormatter(&logrus.JSONFormatter{})
+
+	hook := &writer.Hook{Writer: &buf}
+	err := hook.Fire(logger.WithField("unsupported", make(chan int)))
+
+	require.Error(t, err)
+	assert.Empty(t, buf.String())
 }
