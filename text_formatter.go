@@ -332,6 +332,9 @@ func (f *TextFormatter) appendValue(b *bytes.Buffer, value any) {
 	case bool:
 		f.appendBytes(b, strconv.AppendBool(raw[:0], v))
 		return
+	case nil:
+		f.appendString(b, "<nil>")
+		return
 	case fmt.Formatter:
 		f.appendBytes(b, fmt.Append(raw[:0], v))
 		return
