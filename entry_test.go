@@ -208,47 +208,65 @@ func TestEntryWithTime(t *testing.T) {
 	assert.Equal(t, logrus.Fields{"parentKey": "parentValue"}, parentEntry.Data)
 }
 
-// TestEntryLogPanicLevelDoesNotPanic verifies that generic Log methods treat
-// PanicLevel as severity only and do not trigger panic behavior.
+// TestEntryLogMethods verifies message formatting and level filtering
+// across the generic logging methods.
+//
+// In particular, PanicLevel and FatalLevel must be treated as severity
+// only, without triggering a panic or exit.
 //
 // Regression and related history:
 //   - https://github.com/sirupsen/logrus/pull/65
 //   - https://github.com/sirupsen/logrus/pull/1283
-func TestEntryLogPanicLevelDoesNotPanic(t *testing.T) {
+func TestEntryLogMethods(t *testing.T) {
+	logger, hook := test.NewNullLogger()
+	logger.SetLevel(logrus.InfoLevel)
+	logger.ExitFunc = func(code int) {
+		t.Errorf("unexpected exit with code %d", code)
+	}
+
+	entry := logrus.NewEntry(logger)
+
 	tests := []struct {
 		doc  string
-		log  func(*logrus.Entry)
+		log  func(logrus.Level)
 		want string
 	}{
-		{
-			doc:  "Log",
-			log:  func(e *logrus.Entry) { e.Log(logrus.PanicLevel, "kaboom") },
-			want: "kaboom",
-		},
-		{
-			doc:  "Logf",
-			log:  func(e *logrus.Entry) { e.Logf(logrus.PanicLevel, "kaboom %d", 42) },
-			want: "kaboom 42",
-		},
-		{
-			doc:  "Logln",
-			log:  func(e *logrus.Entry) { e.Logln(logrus.PanicLevel, "kaboom", 42) },
-			want: "kaboom 42",
-		},
+		{doc: "Log/empty", log: func(l logrus.Level) { entry.Log(l) }},
+		{doc: "Log/string", log: func(l logrus.Level) { entry.Log(l, "test") }, want: "test"},
+		{doc: "Log/non-string", log: func(l logrus.Level) { entry.Log(l, 42) }, want: "42"},
+		{doc: "Log/strings", log: func(l logrus.Level) { entry.Log(l, "test", "test") }, want: "testtest"},
+		{doc: "Log/mixed", log: func(l logrus.Level) { entry.Log(l, "test", 42) }, want: "test42"},
+		{doc: "Log/non-strings", log: func(l logrus.Level) { entry.Log(l, 42, 42) }, want: "42 42"},
+		{doc: "Logf", log: func(l logrus.Level) { entry.Logf(l, "test %d", 42) }, want: "test 42"},
+		{doc: "Logln/empty", log: func(l logrus.Level) { entry.Logln(l) }},
+		{doc: "Logln/string", log: func(l logrus.Level) { entry.Logln(l, "test") }, want: "test"},
+		{doc: "Logln/non-string", log: func(l logrus.Level) { entry.Logln(l, 42) }, want: "42"},
+		{doc: "Logln/strings", log: func(l logrus.Level) { entry.Logln(l, "test", "test") }, want: "test test"},
+		{doc: "Logln/mixed", log: func(l logrus.Level) { entry.Logln(l, "test", 42) }, want: "test 42"},
+		{doc: "Logln/non-strings", log: func(l logrus.Level) { entry.Logln(l, 42, 42) }, want: "42 42"},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.doc, func(t *testing.T) {
-			logger, hook := test.NewNullLogger()
+			for _, level := range logrus.AllLevels {
+				t.Run(level.String(), func(t *testing.T) {
+					hook.Reset()
 
-			require.NotPanics(t, func() {
-				tc.log(logrus.NewEntry(logger))
-			})
+					require.NotPanics(t, func() {
+						tc.log(level)
+					})
 
-			got := hook.LastEntry()
-			require.NotNil(t, got)
-			assert.Equal(t, logrus.PanicLevel, got.Level)
-			assert.Equal(t, tc.want, got.Message)
+					entries := hook.AllEntries()
+					if level == logrus.DebugLevel || level == logrus.TraceLevel {
+						assert.Empty(t, entries)
+						return
+					}
+
+					require.Len(t, entries, 1)
+					assert.Equal(t, level, entries[0].Level)
+					assert.Equal(t, tc.want, entries[0].Message)
+				})
+			}
 		})
 	}
 }
@@ -480,20 +498,6 @@ func getErr(t *testing.T, buf *bytes.Buffer, entry *logrus.Entry) string {
 
 	got, _ := data[logrus.FieldKeyLogrusError].(string)
 	return got
-}
-
-func TestEntryLogfLevel(t *testing.T) {
-	var buffer bytes.Buffer
-	logger := logrus.New()
-	logger.SetOutput(&buffer)
-	logger.SetLevel(logrus.InfoLevel)
-	entry := logrus.NewEntry(logger)
-
-	entry.Logf(logrus.DebugLevel, "%s", "debug")
-	assert.NotContains(t, buffer.String(), "debug")
-
-	entry.Logf(logrus.WarnLevel, "%s", "warn")
-	assert.Contains(t, buffer.String(), "warn")
 }
 
 func TestEntryLoggerMutationRace(t *testing.T) {
