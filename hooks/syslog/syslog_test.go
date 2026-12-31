@@ -94,10 +94,11 @@ func TestSyslogHook(t *testing.T) {
 
 // TestNewSyslogHookError verifies that connection errors are returned.
 func TestNewSyslogHookError(t *testing.T) {
-	_, err := lsyslog.NewSyslogHook(
+	h, err := lsyslog.NewSyslogHook(
 		"invalid-network", "localhost:514", syslog.LOG_INFO, "",
 	)
 	require.Error(t, err)
+	assert.Nil(t, h)
 }
 
 type errorFormatter struct {
