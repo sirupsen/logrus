@@ -1,3 +1,9 @@
+// Package writer provides a Logrus hook that sends log entries to an
+// [io.Writer] based on their log level.
+//
+// Multiple hooks can be used to route logs to different destinations,
+// such as sending warnings and errors to stderr and informational
+// and diagnostic messages to stdout.
 package writer
 
 import (

@@ -8,35 +8,65 @@ import (
 	"github.com/sirupsen/logrus"
 	"github.com/sirupsen/logrus/hooks/writer"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-func TestDifferentLevelsGoToDifferentWriters(t *testing.T) {
+// TestHookLevelRouting verifies that entries are sent to all matching
+// writers and that unregistered levels are ignored.
+func TestHookLevelRouting(t *testing.T) {
 	var a, b bytes.Buffer
 
-	log := logrus.New()
-	log.SetFormatter(&logrus.TextFormatter{
+	logger := logrus.New()
+	logger.SetLevel(logrus.TraceLevel)
+	logger.SetOutput(io.Discard)
+	logger.SetFormatter(&logrus.TextFormatter{
 		DisableTimestamp: true,
 		DisableColors:    true,
 	})
-	log.SetOutput(io.Discard) // Send all logs to nowhere by default
 
-	log.AddHook(&writer.Hook{
+	logger.AddHook(&writer.Hook{
 		Writer: &a,
 		LogLevels: []logrus.Level{
+			logrus.PanicLevel,
+			logrus.FatalLevel,
+			logrus.ErrorLevel,
 			logrus.WarnLevel,
 		},
 	})
-	log.AddHook(&writer.Hook{ // Send info and debug logs to stdout
+	logger.AddHook(&writer.Hook{
 		Writer: &b,
 		LogLevels: []logrus.Level{
+			logrus.WarnLevel,
 			logrus.InfoLevel,
+			logrus.DebugLevel,
 		},
 	})
-	log.Warn("send to a")
-	log.Info("send to b")
 
-	assert.Equal(t, "level=warning msg=\"send to a\"\n", a.String())
-	assert.Equal(t, "level=info msg=\"send to b\"\n", b.String())
+	tests := []struct {
+		level logrus.Level
+		wantA string
+		wantB string
+	}{
+		{level: logrus.PanicLevel, wantA: "level=panic msg=test\n"},
+		{level: logrus.FatalLevel, wantA: "level=fatal msg=test\n"},
+		{level: logrus.ErrorLevel, wantA: "level=error msg=test\n"},
+		{level: logrus.WarnLevel, wantA: "level=warning msg=test\n", wantB: "level=warning msg=test\n"},
+		{level: logrus.InfoLevel, wantB: "level=info msg=test\n"},
+		{level: logrus.DebugLevel, wantB: "level=debug msg=test\n"},
+		{level: logrus.TraceLevel},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.level.String(), func(t *testing.T) {
+			a.Reset()
+			b.Reset()
+
+			logger.Log(tc.level, "test")
+
+			assert.Equal(t, tc.wantA, a.String())
+			assert.Equal(t, tc.wantB, b.String())
+		})
+	}
 }
 
 type shortWriter struct {
@@ -66,4 +96,19 @@ func TestHookReportsShortWrite(t *testing.T) {
 		err := hook.Fire(log.WithField("key", "value"))
 		assert.ErrorIs(t, err, io.ErrClosedPipe)
 	})
+}
+
+// TestHookReportsFormatError verifies that formatting errors are
+// returned without writing to the destination.
+func TestHookReportsFormatError(t *testing.T) {
+	var buf bytes.Buffer
+
+	logger := logrus.New()
+	logger.SetFormatter(&logrus.JSONFormatter{})
+
+	hook := &writer.Hook{Writer: &buf}
+	err := hook.Fire(logger.WithField("unsupported", make(chan int)))
+
+	require.Error(t, err)
+	assert.Empty(t, buf.String())
 }
