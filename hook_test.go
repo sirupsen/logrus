@@ -33,38 +33,11 @@ func (f *RecordingFormatter) Format(entry *Entry) ([]byte, error) {
 	return []byte(entry.Message), nil
 }
 
-type TestHook struct {
-	Fired bool
-}
-
-func (hook *TestHook) Fire(entry *Entry) error {
-	hook.Fired = true
-	return nil
-}
-
-func (hook *TestHook) Levels() []Level {
-	return []Level{
-		TraceLevel,
-		DebugLevel,
-		InfoLevel,
-		WarnLevel,
-		ErrorLevel,
-		FatalLevel,
-		PanicLevel,
-	}
-}
-
 func TestHookFires(t *testing.T) {
-	hook := new(TestHook)
-
-	LogAndAssertJSON(t, func(log *Logger) {
-		log.Hooks.Add(hook)
-		assert.False(t, hook.Fired)
-
-		log.Print("test")
-	}, func(fields Fields) {
-		assert.True(t, hook.Fired)
-	})
+	logger, hook := test.NewNullLogger()
+	assert.Empty(t, hook.AllEntries())
+	logger.Print("test")
+	assert.Len(t, hook.AllEntries(), 1)
 }
 
 type ModifyHook struct {
@@ -102,16 +75,15 @@ func TestHookCanModifyEntry(t *testing.T) {
 
 func TestCanFireMultipleHooks(t *testing.T) {
 	hook1 := new(ModifyHook)
-	hook2 := new(TestHook)
+	hook2 := new(test.Hook)
 
 	LogAndAssertJSON(t, func(log *Logger) {
-		log.Hooks.Add(hook1)
-		log.Hooks.Add(hook2)
-
+		log.AddHook(hook1)
+		log.AddHook(hook2)
 		log.WithField("wow", "elephant").Print("test")
 	}, func(fields Fields) {
 		assert.Equal(t, "whale", fields["wow"])
-		assert.True(t, hook2.Fired)
+		assert.Len(t, hook2.AllEntries(), 1)
 	})
 }
 
@@ -154,21 +126,6 @@ func TestHookEntryIsPristine(t *testing.T) {
 	require.Empty(t, formatter.EntryData)
 }
 
-type ErrorHook struct {
-	Fired bool
-}
-
-func (hook *ErrorHook) Fire(entry *Entry) error {
-	hook.Fired = true
-	return nil
-}
-
-func (hook *ErrorHook) Levels() []Level {
-	return []Level{
-		ErrorLevel,
-	}
-}
-
 // TestHookLevels verifies that hooks only fire for their registered levels.
 func TestHookLevels(t *testing.T) {
 	hook := &test.Hook{}
@@ -184,25 +141,28 @@ func TestHookLevels(t *testing.T) {
 	assert.Len(t, hook.AllEntries(), 1)
 }
 
+// TestAddHookRace checks for races when adding a hook concurrently
+// with logging. The hook may or may not fire, depending on whether
+// it was added before the message was logged.
 func TestAddHookRace(t *testing.T) {
+	logger := New()
+	logger.SetOutput(io.Discard)
+
 	var wg sync.WaitGroup
 	wg.Add(2)
-	hook := new(ErrorHook)
-	LogAndAssertJSON(t, func(log *Logger) {
-		go func() {
-			defer wg.Done()
-			log.AddHook(hook)
-		}()
-		go func() {
-			defer wg.Done()
-			log.Error("test")
-		}()
-		wg.Wait()
-	}, func(fields Fields) {
-		// the line may have been logged
-		// before the hook was added, so we can't
-		// actually assert on the hook
-	})
+
+	go func() {
+		defer wg.Done()
+		logger.AddHook(new(test.Hook))
+	}()
+	go func() {
+		defer wg.Done()
+		logger.Error("test")
+	}()
+	wg.Wait()
+
+	// The message may have been logged before the hook was added,
+	// so we cannot assert whether the hook fired.
 }
 
 func TestAddHookRace2(t *testing.T) {
