@@ -57,6 +57,137 @@ func TestTextFormatterFieldMap(t *testing.T) {
 		"Formatted output doesn't respect FieldMap")
 }
 
+// TestTextFormatterFieldClashes verifies that user fields conflicting with
+// built-in fields are prefixed without losing their values.
+func TestTextFormatterFieldClashes(t *testing.T) {
+	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+	tests := []struct {
+		doc              string
+		fieldMap         FieldMap
+		disableTimestamp bool
+		fields           Fields
+		wantPlain        string
+		wantColored      string
+	}{
+		{
+			doc: "default keys",
+			fields: Fields{
+				"time":         "user time",
+				"msg":          "user message",
+				"level":        "user level",
+				"logrus_error": "user error",
+				"other":        "untouched",
+			},
+			wantPlain: `time="2026-01-02T03:04:05Z" level=info msg="oh hai"` +
+				` fields.level="user level"` +
+				` fields.logrus_error="user error"` +
+				` fields.msg="user message"` +
+				` fields.time="user time"` +
+				` other=untouched`,
+			wantColored: "\x1b[36mINFO\x1b[0m[2026-01-02T03:04:05Z]" +
+				fmt.Sprintf(" %-44s ", "oh hai") +
+				" \x1b[36mfields.level\x1b[0m=\"user level\"" +
+				" \x1b[36mfields.logrus_error\x1b[0m=\"user error\"" +
+				" \x1b[36mfields.msg\x1b[0m=\"user message\"" +
+				" \x1b[36mfields.time\x1b[0m=\"user time\"" +
+				" \x1b[36mother\x1b[0m=untouched",
+		},
+		{
+			doc: "remapped keys",
+			fieldMap: FieldMap{
+				FieldKeyTime:        "@timestamp",
+				FieldKeyMsg:         "@message",
+				FieldKeyLevel:       "@level",
+				FieldKeyLogrusError: "@error",
+			},
+			fields: Fields{
+				"@timestamp":   "user time",
+				"@message":     "user message",
+				"@level":       "user level",
+				"@error":       "user error",
+				"time":         "time",
+				"msg":          "msg",
+				"level":        "level",
+				"logrus_error": "logrus_error",
+			},
+			wantPlain: `@timestamp="2026-01-02T03:04:05Z" @level=info @message="oh hai"` +
+				` fields.@error="user error"` +
+				` fields.@level="user level"` +
+				` fields.@message="user message"` +
+				` fields.@timestamp="user time"` +
+				` level=level logrus_error=logrus_error msg=msg time=time`,
+			wantColored: "\x1b[36mINFO\x1b[0m[2026-01-02T03:04:05Z]" +
+				fmt.Sprintf(" %-44s ", "oh hai") +
+				" \x1b[36mfields.@error\x1b[0m=\"user error\"" +
+				" \x1b[36mfields.@level\x1b[0m=\"user level\"" +
+				" \x1b[36mfields.@message\x1b[0m=\"user message\"" +
+				" \x1b[36mfields.@timestamp\x1b[0m=\"user time\"" +
+				" \x1b[36mlevel\x1b[0m=level" +
+				" \x1b[36mlogrus_error\x1b[0m=logrus_error" +
+				" \x1b[36mmsg\x1b[0m=msg" +
+				" \x1b[36mtime\x1b[0m=time",
+		},
+		{
+			doc:              "timestamp disabled",
+			disableTimestamp: true,
+			fields: Fields{
+				"time": "user time",
+			},
+			wantPlain: `level=info msg="oh hai" time="user time"`,
+			wantColored: "\x1b[36mINFO\x1b[0m" +
+				fmt.Sprintf(" %-44s ", "oh hai") +
+				" \x1b[36mtime\x1b[0m=\"user time\"",
+		},
+		{
+			doc:              "remapped timestamp disabled",
+			disableTimestamp: true,
+			fieldMap: FieldMap{
+				FieldKeyTime: "@timestamp",
+			},
+			fields: Fields{
+				"time":       "time",
+				"@timestamp": "user time",
+			},
+			wantPlain: `level=info msg="oh hai" @timestamp="user time" time=time`,
+			wantColored: "\x1b[36mINFO\x1b[0m" +
+				fmt.Sprintf(" %-44s ", "oh hai") +
+				" \x1b[36m@timestamp\x1b[0m=\"user time\"" +
+				" \x1b[36mtime\x1b[0m=time",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			for _, colored := range []bool{false, true} {
+				t.Run(fmt.Sprintf("colored=%t", colored), func(t *testing.T) {
+					f := &TextFormatter{
+						ForceColors:      colored,
+						DisableColors:    !colored,
+						DisableTimestamp: tc.disableTimestamp,
+						FullTimestamp:    true,
+						FieldMap:         tc.fieldMap,
+					}
+
+					b, err := f.Format(&Entry{
+						Data:    tc.fields,
+						Message: "oh hai",
+						Level:   InfoLevel,
+						Time:    ts,
+					})
+					require.NoError(t, err)
+
+					want := tc.wantPlain
+					if colored {
+						want = tc.wantColored
+					}
+					assert.Equal(t, want+"\n", string(b))
+				})
+			}
+		})
+	}
+}
+
 // TestTextFormatterTimestamp verifies timestamp formatting, suppression,
 // and collisions with user fields in both plain and colored output.
 func TestTextFormatterTimestamp(t *testing.T) {
