@@ -110,6 +110,21 @@ var errorFields = logrus.Fields{
 	"baz": fmt.Errorf("qux"),
 }
 
+// collisionFields contains a user field that conflicts with a reserved field.
+var collisionFields = logrus.Fields{
+	"level": "custom",
+	"foo":   "bar",
+	"baz":   "qux",
+}
+
+// nestedCollisionFields contains conflicting fields that require
+// repeated prefixing to preserve all user-provided values.
+var nestedCollisionFields = logrus.Fields{
+	"level":               "custom",
+	"fields.level":        "existing",
+	"fields.fields.level": "nested",
+}
+
 func BenchmarkFormatter(b *testing.B) {
 	for _, tc := range []struct {
 		name      string
@@ -177,6 +192,16 @@ func BenchmarkFormatter(b *testing.B) {
 			fields:    largeFields,
 		},
 		{
+			name:      "text/collision",
+			formatter: &logrus.TextFormatter{DisableColors: true},
+			fields:    collisionFields,
+		},
+		{
+			name:      "text/nested_collision",
+			formatter: &logrus.TextFormatter{DisableColors: true},
+			fields:    nestedCollisionFields,
+		},
+		{
 			name:      "text/colored/small",
 			formatter: &logrus.TextFormatter{ForceColors: true},
 			fields:    smallFields,
@@ -195,6 +220,16 @@ func BenchmarkFormatter(b *testing.B) {
 			name:      "json/large",
 			formatter: &logrus.JSONFormatter{},
 			fields:    largeFields,
+		},
+		{
+			name:      "json/collision",
+			formatter: &logrus.JSONFormatter{},
+			fields:    collisionFields,
+		},
+		{
+			name:      "json/nested_collision",
+			formatter: &logrus.JSONFormatter{},
+			fields:    nestedCollisionFields,
 		},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
