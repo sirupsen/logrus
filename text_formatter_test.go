@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"runtime"
@@ -176,6 +177,7 @@ func TestTextFormatterFieldClashes(t *testing.T) {
 						FieldMap:         tc.fieldMap,
 					}
 
+					original := maps.Clone(tc.fields)
 					b, err := f.Format(&Entry{
 						Data:    tc.fields,
 						Message: "oh hai",
@@ -183,6 +185,7 @@ func TestTextFormatterFieldClashes(t *testing.T) {
 						Time:    ts,
 					})
 					require.NoError(t, err)
+					assert.Equal(t, original, tc.fields, "formatting must not modify user fields")
 
 					want := tc.wantPlain
 					if colored {
@@ -528,6 +531,7 @@ func TestTextFormatterCallerFieldClashes(t *testing.T) {
 						CallerPrettyfier: tc.prettyfier,
 					}
 
+					original := maps.Clone(tc.fields)
 					b, err := f.Format(&Entry{
 						Message: "oh hai",
 						Level:   InfoLevel,
@@ -535,6 +539,7 @@ func TestTextFormatterCallerFieldClashes(t *testing.T) {
 						Data:    tc.fields,
 					})
 					require.NoError(t, err)
+					assert.Equal(t, original, tc.fields, "formatting must not modify user fields")
 
 					want := tc.wantPlain
 					if colored {
