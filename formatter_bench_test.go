@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -202,6 +203,22 @@ func BenchmarkFormatter(b *testing.B) {
 			fields:    nestedCollisionFields,
 		},
 		{
+			name: "text/custom_sort/small",
+			formatter: &logrus.TextFormatter{
+				DisableColors: true,
+				SortingFunc:   slices.Sort[[]string, string],
+			},
+			fields: smallFields,
+		},
+		{
+			name: "text/custom_sort/large",
+			formatter: &logrus.TextFormatter{
+				DisableColors: true,
+				SortingFunc:   slices.Sort[[]string, string],
+			},
+			fields: largeFields,
+		},
+		{
 			name:      "text/colored/small",
 			formatter: &logrus.TextFormatter{ForceColors: true},
 			fields:    smallFields,
@@ -210,6 +227,22 @@ func BenchmarkFormatter(b *testing.B) {
 			name:      "text/colored/large",
 			formatter: &logrus.TextFormatter{ForceColors: true},
 			fields:    largeFields,
+		},
+		{
+			name: "text/colored/custom_sort/small",
+			formatter: &logrus.TextFormatter{
+				ForceColors: true,
+				SortingFunc: slices.Sort[[]string, string],
+			},
+			fields: smallFields,
+		},
+		{
+			name: "text/colored/custom_sort/large",
+			formatter: &logrus.TextFormatter{
+				ForceColors: true,
+				SortingFunc: slices.Sort[[]string, string],
+			},
+			fields: largeFields,
 		},
 		{
 			name:      "json/small",
