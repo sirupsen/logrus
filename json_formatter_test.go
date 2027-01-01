@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"runtime"
 	"testing"
@@ -164,6 +165,7 @@ func TestJSONFormatterFieldClashes(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.doc, func(t *testing.T) {
+			original := maps.Clone(tc.fields)
 			b, err := tc.formatter.Format(&logrus.Entry{
 				Data:    tc.fields,
 				Message: "oh hai",
@@ -171,6 +173,7 @@ func TestJSONFormatterFieldClashes(t *testing.T) {
 				Time:    ts,
 			})
 			require.NoError(t, err)
+			assert.Equal(t, original, tc.fields, "formatting must not modify user fields")
 
 			var fields map[string]any
 			require.NoError(t, json.Unmarshal(b, &fields))
@@ -351,6 +354,7 @@ func TestJSONFormatterCallerFieldClashes(t *testing.T) {
 		t.Run(tc.doc, func(t *testing.T) {
 			tc.formatter.DisableTimestamp = true
 
+			original := maps.Clone(tc.fields)
 			b, err := tc.formatter.Format(&logrus.Entry{
 				Message: "oh hai",
 				Level:   logrus.InfoLevel,
@@ -358,6 +362,7 @@ func TestJSONFormatterCallerFieldClashes(t *testing.T) {
 				Data:    tc.fields,
 			})
 			require.NoError(t, err)
+			assert.Equal(t, original, tc.fields, "formatting must not modify user fields")
 
 			var fields map[string]any
 			require.NoError(t, json.Unmarshal(b, &fields))
