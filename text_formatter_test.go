@@ -267,13 +267,29 @@ func TestTextFormatterTimestamp(t *testing.T) {
 	t.Run("relative", func(t *testing.T) {
 		f := &TextFormatter{ForceColors: true}
 
-		b, err := f.Format(&Entry{
-			Level:   InfoLevel,
-			Time:    baseTimestamp.Add(42 * time.Second),
-			Message: "test",
-		})
-		require.NoError(t, err)
-		assert.Equal(t, "\x1b[36mINFO\x1b[0m[0042]"+fmt.Sprintf(" %-44s \n", "test"), string(b))
+		for _, tc := range []struct {
+			elapsed time.Duration
+			want    string
+		}{
+			{elapsed: 0, want: "0000"},
+			{elapsed: 42 * time.Second, want: "0042"},
+			{elapsed: 9999 * time.Second, want: "9999"},
+			{elapsed: 10000 * time.Second, want: "10000"},
+			{elapsed: -42 * time.Second, want: "-042"},
+			{elapsed: -999 * time.Second, want: "-999"},
+			{elapsed: -1000 * time.Second, want: "-1000"},
+		} {
+			t.Run(tc.elapsed.String(), func(t *testing.T) {
+				b, err := f.Format(&Entry{
+					Level:   InfoLevel,
+					Time:    baseTimestamp.Add(tc.elapsed),
+					Message: "test",
+				})
+				require.NoError(t, err)
+				assert.Equal(t, "\x1b[36mINFO\x1b[0m["+tc.want+"]"+
+					fmt.Sprintf(" %-44s \n", "test"), string(b))
+			})
+		}
 	})
 }
 
