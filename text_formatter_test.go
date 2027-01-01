@@ -497,68 +497,78 @@ func TestTextFormatterCallerFieldClashes(t *testing.T) {
 	}
 }
 
+// TestTextFormatterFieldValueError verifies that errors from unsupported
+// field values are reported without losing valid fields, even when the
+// unsupported value is subsequently replaced.
 func TestTextFormatterFieldValueError(t *testing.T) {
-	t.Run("good value", func(t *testing.T) {
-		var buf bytes.Buffer
-		l := New()
-		l.SetOutput(&buf)
-		l.SetFormatter(&TextFormatter{DisableTimestamp: true, DisableColors: true})
+	tests := []struct {
+		doc     string
+		entry   func(*Logger) *Entry
+		want    string
+		wantErr bool
+	}{
+		{
+			doc: "good value",
+			entry: func(l *Logger) *Entry {
+				return l.WithField("ok", "ok")
+			},
+			want: "ok=ok",
+		},
+		{
+			// If we dropped an unsupported field, the FieldKeyLogrusError should
+			// contain a message that we did.
+			doc: "bad and good value",
+			entry: func(l *Logger) *Entry {
+				return l.WithField("func", func() {}).WithField("ok", "ok")
+			},
+			want:    "ok=ok",
+			wantErr: true,
+		},
+		{
+			// This is testing the current behavior; error is preserved, even if an
+			// unsupported value was dropped and replaced with a supported value for
+			// the same field.
+			doc: "replace bad value",
+			entry: func(l *Logger) *Entry {
+				return l.WithField("func", func() {}).
+					WithField("ok", "ok").
+					WithField("func", "not-a-func")
+			},
+			want:    "func=not-a-func ok=ok",
+			wantErr: true,
+		},
+	}
 
-		l.WithField("ok", "ok").Info("test")
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			formatter := &TextFormatter{
+				DisableTimestamp: true,
+				DisableColors:    true,
+			}
+			entry := tc.entry(New())
+			entry.Level = InfoLevel
+			entry.Message = "test"
 
-		out := buf.String()
-		if field := FieldKeyLogrusError + "="; strings.Contains(out, field) {
-			t.Errorf(`Unexpected "logrus_error" field in log entry: %v`, out)
-		}
-		if field := `ok=ok`; !strings.Contains(out, field) {
-			t.Errorf(`Expected log entry to contain "ok=ok": %v`, out)
-		}
-	})
+			b, err := formatter.Format(entry)
+			require.NoError(t, err)
 
-	// If we dropped an unsupported field, the FieldKeyLogrusError should
-	// contain a message that we did.
-	t.Run("bad and good value", func(t *testing.T) {
-		var buf bytes.Buffer
-		l := New()
-		l.SetOutput(&buf)
-		l.SetFormatter(&TextFormatter{DisableTimestamp: true, DisableColors: true})
+			out := string(b)
+			if tc.wantErr {
+				prefix := "level=info msg=test logrus_error="
+				require.True(t, strings.HasPrefix(out, prefix))
 
-		l.WithField("func", func() {}).WithField("ok", "ok").Info("test")
-
-		out := buf.String()
-		if field := FieldKeyLogrusError + "="; !strings.Contains(out, field) {
-			t.Errorf(`Expected log entry to contain a "logrus_error" field: %v`, out)
-		}
-		if field := `func=`; strings.Contains(out, field) {
-			t.Errorf(`Expected "func" field to be removed from log entry: %v`, out)
-		}
-		if field := `ok=ok`; !strings.Contains(out, field) {
-			t.Errorf(`Expected log entry to contain "ok=ok": %v`, out)
-		}
-	})
-
-	// This is testing the current behavior; error is preserved, even if an
-	// unsupported value was dropped and replaced with a supported value for
-	// the same field.
-	t.Run("replace bad value", func(t *testing.T) {
-		var buf bytes.Buffer
-		l := New()
-		l.SetOutput(&buf)
-		l.SetFormatter(&TextFormatter{DisableTimestamp: true, DisableColors: true})
-
-		l.WithField("func", func() {}).WithField("ok", "ok").WithField("func", "not-a-func").Info("test")
-
-		out := buf.String()
-		if field := FieldKeyLogrusError + "="; !strings.Contains(out, field) {
-			t.Errorf(`Expected log entry to contain a "logrus_error" field: %v`, out)
-		}
-		if field := `func=not-a-func`; !strings.Contains(out, field) {
-			t.Errorf(`Expected log entry to contain "func=not-a-func": %v`, out)
-		}
-		if field := `ok=ok`; !strings.Contains(out, field) {
-			t.Errorf(`Expected log entry to contain "ok=ok": %v`, out)
-		}
-	})
+				// Verify the error is present without depending on its wording.
+				errorField, fields, ok := strings.Cut(
+					strings.TrimPrefix(out, prefix), " "+tc.want+"\n",
+				)
+				require.True(t, ok)
+				assert.NotEmpty(t, errorField)
+				assert.Empty(t, fields)
+			} else {
+				assert.Equal(t, "level=info msg=test "+tc.want+"\n", out)
+			}
+		})
+	}
 }
 
 type panicError string
