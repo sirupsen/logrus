@@ -219,28 +219,33 @@ func (f *TextFormatter) printPlain(b *bytes.Buffer, entry *Entry, keys []string,
 	}
 
 	for _, key := range fixedKeys {
-		var value any
+		// Keys are written verbatim. Only values are quoted or escaped.
+		if b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(key)
+		b.WriteByte('=')
+
 		switch {
 		case !f.DisableTimestamp && key == f.FieldMap.resolve(FieldKeyTime):
-			if f.TimestampFormat == "" {
-				value = entry.Time.Format(defaultTimestampFormat)
-			} else {
-				value = entry.Time.Format(f.TimestampFormat)
+			format := f.TimestampFormat
+			if format == "" {
+				format = defaultTimestampFormat
 			}
+			f.appendString(b, entry.Time.Format(format))
 		case key == f.FieldMap.resolve(FieldKeyLevel):
-			value = entry.Level.String()
+			f.appendString(b, entry.Level.String())
 		case key == f.FieldMap.resolve(FieldKeyMsg):
-			value = entry.Message
+			f.appendString(b, entry.Message)
 		case key == f.FieldMap.resolve(FieldKeyLogrusError):
-			value = entry.err
+			f.appendString(b, entry.err)
 		case key == f.FieldMap.resolve(FieldKeyFunc) && hasCaller:
-			value = funcVal
+			f.appendString(b, funcVal)
 		case key == f.FieldMap.resolve(FieldKeyFile) && hasCaller:
-			value = fileVal
+			f.appendString(b, fileVal)
 		default:
-			value = data[key]
+			f.appendValue(b, data[key])
 		}
-		f.appendKeyValue(b, key, value)
 	}
 
 	b.WriteByte('\n')
@@ -303,17 +308,6 @@ func (f *TextFormatter) printColored(b *bytes.Buffer, entry *Entry, keys []strin
 	}
 
 	b.WriteByte('\n')
-}
-
-// appendKeyValue writes key=value. Keys are written verbatim (unquoted/unescaped);
-// values are subject to quoting/escaping.
-func (f *TextFormatter) appendKeyValue(b *bytes.Buffer, key string, value any) {
-	if b.Len() > 0 {
-		b.WriteByte(' ')
-	}
-	b.WriteString(key)
-	b.WriteByte('=')
-	f.appendValue(b, value)
 }
 
 func (f *TextFormatter) appendValue(b *bytes.Buffer, value any) {
