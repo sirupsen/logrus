@@ -5,6 +5,7 @@ import (
 	"io"
 	"runtime"
 	"strings"
+	"unicode/utf8"
 )
 
 // Writer at INFO level. See WriterLevel for details.
@@ -62,6 +63,7 @@ func (entry *Entry) WriterLevel(level Level) *io.PipeWriter {
 
 // writerScanner scans the input from the reader and writes it to the logger
 func (entry *Entry) writerScanner(reader *io.PipeReader, printFunc func(args ...any)) {
+	defer func() { _ = reader.Close() }()
 	scanner := bufio.NewScanner(reader)
 
 	// Set the buffer size to the maximum token size to avoid buffer overflows
@@ -70,11 +72,27 @@ func (entry *Entry) writerScanner(reader *io.PipeReader, printFunc func(args ...
 	// Define a split function to split the input into chunks of up to 64KB
 	chunkSize := bufio.MaxScanTokenSize // 64KB
 	splitFunc := func(data []byte, atEOF bool) (int, []byte, error) {
-		if len(data) >= chunkSize {
-			return chunkSize, data[:chunkSize], nil
+		advance, token, err := bufio.ScanLines(data, atEOF)
+		if advance != 0 || token != nil || err != nil {
+			return advance, token, err
 		}
 
-		return bufio.ScanLines(data, atEOF)
+		// Split oversized lines into chunks to avoid exceeding the scanner's maximum token size.
+		if len(data) >= chunkSize {
+			end := chunkSize
+			// Avoid splitting an incomplete UTF-8 encoding across chunks.
+			for i := chunkSize - 1; i >= chunkSize-utf8.UTFMax; i-- {
+				if utf8.RuneStart(data[i]) {
+					if !utf8.FullRune(data[i:end]) {
+						end = i
+					}
+					break
+				}
+			}
+			return end, data[:end], nil
+		}
+
+		return 0, nil, nil
 	}
 
 	// Use the custom split function to split the input
@@ -89,9 +107,6 @@ func (entry *Entry) writerScanner(reader *io.PipeReader, printFunc func(args ...
 	if err := scanner.Err(); err != nil {
 		entry.Errorf("Error while reading from Writer: %s", err)
 	}
-
-	// Close the reader when we are done
-	reader.Close()
 }
 
 // WriterFinalizer is a finalizer function that closes then given writer when it is garbage collected

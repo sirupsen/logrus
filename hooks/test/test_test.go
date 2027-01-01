@@ -10,6 +10,7 @@ import (
 	"github.com/sirupsen/logrus"
 	"github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestAllHooks(t *testing.T) {
@@ -113,4 +114,41 @@ func TestNewLocal(t *testing.T) {
 
 	hook := test.NewLocal(logger)
 	assert.NotNil(hook)
+}
+
+// TestHookEntryCopies verifies that modifying entries returned by
+// LastEntry and AllEntries does not affect the captured entries.
+func TestHookEntryCopies(t *testing.T) {
+	tests := []struct {
+		doc   string
+		entry func(*test.Hook) *logrus.Entry
+	}{
+		{
+			doc:   "LastEntry",
+			entry: (*test.Hook).LastEntry,
+		},
+		{
+			doc: "AllEntries",
+			entry: func(h *test.Hook) *logrus.Entry {
+				return h.AllEntries()[0]
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			logger, hook := test.NewNullLogger()
+			logger.WithField("animal", "walrus").Info("original")
+
+			entry := tc.entry(hook)
+			require.NotNil(t, entry)
+			entry.Message = "modified"
+			entry.Data["animal"] = "whale"
+
+			got := tc.entry(hook)
+			require.NotNil(t, got)
+			assert.Equal(t, "original", got.Message)
+			assert.Equal(t, logrus.Fields{"animal": "walrus"}, got.Data)
+		})
+	}
 }

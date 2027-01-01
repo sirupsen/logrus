@@ -39,6 +39,35 @@ func TestHandler_basic(t *testing.T) {
 	}
 }
 
+type addFieldHook struct{}
+
+func (addFieldHook) Levels() []logrus.Level { return []logrus.Level{logrus.InfoLevel} }
+
+func (addFieldHook) Fire(entry *logrus.Entry) error {
+	entry.Data["source"] = entry.Message
+	return nil
+}
+
+// TestHandler_hookCanAddFieldsWithoutAttrs verifies that Logrus hooks can
+// add fields to entries forwarded from slog records without attributes.
+//
+// Regression test for https://github.com/sirupsen/logrus/pull/1623
+func TestHandler_hookCanAddFieldsWithoutAttrs(t *testing.T) {
+	logger := logrus.New()
+	logger.SetOutput(io.Discard)
+	logger.AddHook(addFieldHook{})
+	hook := test.NewLocal(logger)
+	s := slog.New(lslog.NewHandler(logger, nil))
+
+	s.Info("first")
+	s.Info("second")
+
+	entries := hook.AllEntries()
+	require.Len(t, entries, 2)
+	assert.Equal(t, "first", entries[0].Data["source"])
+	assert.Equal(t, "second", entries[1].Data["source"])
+}
+
 func TestHandler_levelMapping(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -168,6 +197,19 @@ func TestHandler_enabledRespectsLogrusLevel(t *testing.T) {
 	}
 }
 
+// TestHandler_handleDisabledLevel verifies that Handle discards records
+// whose level is disabled, even when called without checking Enabled.
+func TestHandler_handleDisabledLevel(t *testing.T) {
+	logger, hook := test.NewNullLogger()
+	logger.SetLevel(logrus.WarnLevel)
+
+	h := lslog.NewHandler(logger, nil)
+	record := slog.NewRecord(time.Now(), slog.LevelInfo, "suppressed", 0)
+
+	require.NoError(t, h.Handle(context.Background(), record))
+	assert.Empty(t, hook.AllEntries())
+}
+
 func TestHandler_withAttrsAndGroups(t *testing.T) {
 	logger, hook := test.NewNullLogger()
 	logger.SetLevel(logrus.DebugLevel)
@@ -244,6 +286,26 @@ func TestHandler_groupAttrs(t *testing.T) {
 			doc: "inline group",
 			attrs: []any{
 				slog.Group("", slog.String("key", "value")),
+			},
+			want: logrus.Fields{
+				"key": "value",
+			},
+		},
+		{
+			doc: "empty attribute",
+			attrs: []any{
+				slog.Attr{},
+				slog.String("key", "value"),
+			},
+			want: logrus.Fields{
+				"key": "value",
+			},
+		},
+		{
+			doc: "empty group",
+			attrs: []any{
+				slog.Group("empty"),
+				slog.String("key", "value"),
 			},
 			want: logrus.Fields{
 				"key": "value",
@@ -385,7 +447,7 @@ func TestHandler_PreservesRecordTime(t *testing.T) {
 // information carried by the slog record.
 func TestHandler_PreservesRecordCaller(t *testing.T) {
 	if runtime.Compiler == "tinygo" {
-		// TinyGo currently (v0.44.0) doesn't support `runtime.Caller`;
+		// TinyGo currently (v0.45.0) doesn't support `runtime.Caller`;
 		// https://tinygo.org/docs/reference/lang-support/stdlib/#logslog
 		t.Skip("TinyGo does not support runtime.Caller")
 	}

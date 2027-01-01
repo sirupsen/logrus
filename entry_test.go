@@ -38,6 +38,28 @@ func (funcError) Error() string { return "boom" }
 
 type contextKeyType string
 
+type partialErrorFormatter struct{ err error }
+
+func (f partialErrorFormatter) Format(*logrus.Entry) ([]byte, error) { return []byte("partial"), f.err }
+
+// TestEntryNilData verifies that entries with nil Data support field
+// derivation and logging, including fields added by hooks.
+func TestEntryNilData(t *testing.T) {
+	logger, hook := test.NewNullLogger()
+	entry := &logrus.Entry{Logger: logger}
+
+	derived := entry.WithField("key", "value")
+	assert.Equal(t, logrus.Fields{"key": "value"}, derived.Data)
+	assert.Nil(t, entry.Data)
+
+	entry.Info("test")
+
+	require.Len(t, hook.Entries, 1)
+	assert.NotNil(t, hook.Entries[0].Data)
+	assert.Empty(t, hook.Entries[0].Data)
+	assert.Nil(t, entry.Data)
+}
+
 func TestEntryWithError(t *testing.T) {
 	expErr := fmt.Errorf("kaboom at layer %d", 4711)
 	logger, hook := test.NewNullLogger()
@@ -133,17 +155,13 @@ func TestEntryErrorFieldValues(t *testing.T) {
 }
 
 func TestEntryWithContext(t *testing.T) {
-	assert := assert.New(t)
 	var contextKey contextKeyType = "foo"
 	ctx := context.WithValue(context.Background(), contextKey, "bar")
 
-	assert.Equal(ctx, logrus.WithContext(ctx).Context)
+	entry := logrus.NewEntry(logrus.New())
 
-	logger := logrus.New()
-	logger.SetOutput(io.Discard)
-	entry := logrus.NewEntry(logger)
-
-	assert.Equal(ctx, entry.WithContext(ctx).Context)
+	assert.Equal(t, ctx, entry.WithContext(ctx).Context)
+	assert.Nil(t, entry.Context)
 }
 
 func TestEntryWithContextPreservesData(t *testing.T) {
@@ -177,15 +195,19 @@ func TestEntryWithContextPreservesData(t *testing.T) {
 	assert.Equal(t, "parentValue", hook.Entries[2].Data["parentKey"])
 }
 
-func TestEntryWithTimePreservesData(t *testing.T) {
+// TestEntryWithTime verifies that derived entries preserve their fields
+// and explicitly set timestamps without modifying the parent entry.
+func TestEntryWithTime(t *testing.T) {
 	logger, hook := test.NewNullLogger()
 
 	// Initialize a parent Entry object with a key/value field.
 	parentEntry := logger.WithField("parentKey", "parentValue")
 
 	// Create two child Entry objects from the parent with two different times.
-	childEntry1 := parentEntry.WithTime(time.Now().AddDate(0, 0, 1))
-	childEntry2 := parentEntry.WithTime(time.Now().AddDate(0, 0, 2))
+	ts1 := time.Now()
+	ts2 := ts1.Add(time.Hour)
+	childEntry1 := parentEntry.WithTime(ts1)
+	childEntry2 := parentEntry.WithTime(ts2).WithField("childKey", "childValue")
 
 	childEntry1.Info("child 1")
 	childEntry2.Info("child 2")
@@ -196,119 +218,178 @@ func TestEntryWithTimePreservesData(t *testing.T) {
 	// Ensure that data set in the parent Entry are preserved in both children
 	// and when the parent is reused.
 	assert.Equal(t, "parentValue", hook.Entries[0].Data["parentKey"])
-	assert.Equal(t, "parentValue", hook.Entries[1].Data["parentKey"])
-	assert.Equal(t, "parentValue", hook.Entries[2].Data["parentKey"])
+	assert.Equal(t, ts1, hook.Entries[0].Time)
+
+	assert.Equal(t, ts2, hook.Entries[1].Time)
+	assert.Equal(t, logrus.Fields{"parentKey": "parentValue", "childKey": "childValue"}, hook.Entries[1].Data)
+
+	assert.False(t, hook.Entries[2].Time.IsZero())
+	assert.Equal(t, logrus.Fields{"parentKey": "parentValue"}, hook.Entries[2].Data)
+
+	assert.True(t, parentEntry.Time.IsZero())
+	assert.Equal(t, logrus.Fields{"parentKey": "parentValue"}, parentEntry.Data)
 }
 
-// TestEntryLogPanicLevelDoesNotPanic verifies that generic Log methods treat
-// PanicLevel as severity only and do not trigger panic behavior.
+// TestEntryLogMethods verifies message formatting and level filtering
+// across the generic logging methods.
+//
+// In particular, PanicLevel and FatalLevel must be treated as severity
+// only, without triggering a panic or exit.
 //
 // Regression and related history:
 //   - https://github.com/sirupsen/logrus/pull/65
 //   - https://github.com/sirupsen/logrus/pull/1283
-func TestEntryLogPanicLevelDoesNotPanic(t *testing.T) {
+func TestEntryLogMethods(t *testing.T) {
+	logger, hook := test.NewNullLogger()
+	logger.SetLevel(logrus.InfoLevel)
+	logger.ExitFunc = func(code int) {
+		t.Errorf("unexpected exit with code %d", code)
+	}
+
+	entry := logrus.NewEntry(logger)
+
 	tests := []struct {
 		doc  string
-		log  func(*logrus.Entry)
+		log  func(logrus.Level)
 		want string
 	}{
-		{
-			doc:  "Log",
-			log:  func(e *logrus.Entry) { e.Log(logrus.PanicLevel, "kaboom") },
-			want: "kaboom",
-		},
-		{
-			doc:  "Logf",
-			log:  func(e *logrus.Entry) { e.Logf(logrus.PanicLevel, "kaboom %d", 42) },
-			want: "kaboom 42",
-		},
-		{
-			doc:  "Logln",
-			log:  func(e *logrus.Entry) { e.Logln(logrus.PanicLevel, "kaboom", 42) },
-			want: "kaboom 42",
-		},
+		{doc: "Log/empty", log: func(l logrus.Level) { entry.Log(l) }},
+		{doc: "Log/string", log: func(l logrus.Level) { entry.Log(l, "test") }, want: "test"},
+		{doc: "Log/non-string", log: func(l logrus.Level) { entry.Log(l, 42) }, want: "42"},
+		{doc: "Log/strings", log: func(l logrus.Level) { entry.Log(l, "test", "test") }, want: "testtest"},
+		{doc: "Log/mixed", log: func(l logrus.Level) { entry.Log(l, "test", 42) }, want: "test42"},
+		{doc: "Log/non-strings", log: func(l logrus.Level) { entry.Log(l, 42, 42) }, want: "42 42"},
+		{doc: "Logf", log: func(l logrus.Level) { entry.Logf(l, "test %d", 42) }, want: "test 42"},
+		{doc: "Logln/empty", log: func(l logrus.Level) { entry.Logln(l) }},
+		{doc: "Logln/string", log: func(l logrus.Level) { entry.Logln(l, "test") }, want: "test"},
+		{doc: "Logln/non-string", log: func(l logrus.Level) { entry.Logln(l, 42) }, want: "42"},
+		{doc: "Logln/strings", log: func(l logrus.Level) { entry.Logln(l, "test", "test") }, want: "test test"},
+		{doc: "Logln/mixed", log: func(l logrus.Level) { entry.Logln(l, "test", 42) }, want: "test 42"},
+		{doc: "Logln/non-strings", log: func(l logrus.Level) { entry.Logln(l, 42, 42) }, want: "42 42"},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.doc, func(t *testing.T) {
-			logger, hook := test.NewNullLogger()
+			for _, level := range logrus.AllLevels {
+				t.Run(level.String(), func(t *testing.T) {
+					hook.Reset()
 
-			require.NotPanics(t, func() {
-				tc.log(logrus.NewEntry(logger))
-			})
+					require.NotPanics(t, func() {
+						tc.log(level)
+					})
 
-			got := hook.LastEntry()
-			require.NotNil(t, got)
-			assert.Equal(t, logrus.PanicLevel, got.Level)
-			assert.Equal(t, tc.want, got.Message)
+					entries := hook.AllEntries()
+					if level == logrus.DebugLevel || level == logrus.TraceLevel {
+						assert.Empty(t, entries)
+						return
+					}
+
+					require.Len(t, entries, 1)
+					assert.Equal(t, level, entries[0].Level)
+					assert.Equal(t, tc.want, entries[0].Message)
+				})
+			}
 		})
 	}
 }
 
-func TestEntryPanicln(t *testing.T) {
-	errBoom := fmt.Errorf("boom time")
+// TestEntryLogging verifies that level-specific logging methods use the
+// expected level and message formatting, preserve entry fields, and
+// trigger panic or exit behavior where appropriate.
+func TestEntryLogging(t *testing.T) {
+	logger, hook := test.NewNullLogger()
+	logger.SetLevel(logrus.TraceLevel)
 
-	defer func() {
-		p := recover()
-		assert.NotNil(t, p)
+	var exitCode int
+	logger.ExitFunc = func(code int) {
+		exitCode = code
+	}
 
-		switch pVal := p.(type) {
-		case *logrus.Entry:
-			assert.Equal(t, "kaboom", pVal.Message)
-			assert.Equal(t, errBoom, pVal.Data["err"])
-		default:
-			t.Fatalf("want type *Entry, got %T: %#v", pVal, pVal)
-		}
-	}()
+	entry := logger.WithField("key", "value")
 
-	logger := logrus.New()
-	logger.SetOutput(io.Discard)
-	entry := logrus.NewEntry(logger)
-	entry.WithField("err", errBoom).Panicln("kaboom")
-}
+	tests := []struct {
+		doc   string
+		level logrus.Level
+		log   func(*logrus.Entry, ...any)
+		logf  func(*logrus.Entry, string, ...any)
+		logln func(*logrus.Entry, ...any)
+	}{
+		{doc: "trace", level: logrus.TraceLevel, log: (*logrus.Entry).Trace, logf: (*logrus.Entry).Tracef, logln: (*logrus.Entry).Traceln},
+		{doc: "debug", level: logrus.DebugLevel, log: (*logrus.Entry).Debug, logf: (*logrus.Entry).Debugf, logln: (*logrus.Entry).Debugln},
+		{doc: "print", level: logrus.InfoLevel, log: (*logrus.Entry).Print, logf: (*logrus.Entry).Printf, logln: (*logrus.Entry).Println},
+		{doc: "info", level: logrus.InfoLevel, log: (*logrus.Entry).Info, logf: (*logrus.Entry).Infof, logln: (*logrus.Entry).Infoln},
+		{doc: "warn", level: logrus.WarnLevel, log: (*logrus.Entry).Warn, logf: (*logrus.Entry).Warnf, logln: (*logrus.Entry).Warnln},
+		{doc: "warning", level: logrus.WarnLevel, log: (*logrus.Entry).Warning, logf: (*logrus.Entry).Warningf, logln: (*logrus.Entry).Warningln},
+		{doc: "error", level: logrus.ErrorLevel, log: (*logrus.Entry).Error, logf: (*logrus.Entry).Errorf, logln: (*logrus.Entry).Errorln},
+		{doc: "fatal", level: logrus.FatalLevel, log: (*logrus.Entry).Fatal, logf: (*logrus.Entry).Fatalf, logln: (*logrus.Entry).Fatalln},
+		{doc: "panic", level: logrus.PanicLevel, log: (*logrus.Entry).Panic, logf: (*logrus.Entry).Panicf, logln: (*logrus.Entry).Panicln},
+	}
 
-func TestEntryPanicf(t *testing.T) {
-	errBoom := fmt.Errorf("boom again")
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			variants := []struct {
+				doc  string
+				log  func()
+				want string
+			}{
+				{
+					doc:  "plain",
+					log:  func() { tc.log(entry, "hello", "world") },
+					want: "helloworld",
+				},
+				{
+					doc:  "formatted",
+					log:  func() { tc.logf(entry, "%s %s", "hello", "world") },
+					want: "hello world",
+				},
+				{
+					doc:  "line",
+					log:  func() { tc.logln(entry, "hello", "world") },
+					want: "hello world",
+				},
+			}
 
-	defer func() {
-		p := recover()
-		assert.NotNil(t, p)
+			for _, variant := range variants {
+				t.Run(variant.doc, func(t *testing.T) {
+					hook.Reset()
+					exitCode = 0
 
-		switch pVal := p.(type) {
-		case *logrus.Entry:
-			assert.Equal(t, "kaboom true", pVal.Message)
-			assert.Equal(t, errBoom, pVal.Data["err"])
-		default:
-			t.Fatalf("want type *Entry, got %T: %#v", pVal, pVal)
-		}
-	}()
+					checkEntry := func(got *logrus.Entry) {
+						t.Helper()
+						assert.Equal(t, tc.level, got.Level)
+						assert.Equal(t, variant.want, got.Message)
+						assert.Equal(t, logrus.Fields{"key": "value"}, got.Data)
+						assert.Same(t, logger, got.Logger)
+					}
 
-	logger := logrus.New()
-	logger.SetOutput(io.Discard)
-	entry := logrus.NewEntry(logger)
-	entry.WithField("err", errBoom).Panicf("kaboom %v", true)
-}
+					if tc.level == logrus.PanicLevel {
+						func() {
+							defer func() {
+								p := recover()
+								got, ok := p.(*logrus.Entry)
+								require.True(t, ok, "expected *logrus.Entry, got %T", p)
+								require.NotNil(t, got)
+								checkEntry(got)
+							}()
+							variant.log()
+						}()
+					} else {
+						variant.log()
+					}
 
-func TestEntryPanic(t *testing.T) {
-	errBoom := fmt.Errorf("boom again")
+					entries := hook.AllEntries()
+					require.Len(t, entries, 1)
+					checkEntry(entries[0])
 
-	defer func() {
-		p := recover()
-		assert.NotNil(t, p)
-
-		switch pVal := p.(type) {
-		case *logrus.Entry:
-			assert.Equal(t, "kaboom", pVal.Message)
-			assert.Equal(t, errBoom, pVal.Data["err"])
-		default:
-			t.Fatalf("want type *Entry, got %T: %#v", pVal, pVal)
-		}
-	}()
-
-	logger := logrus.New()
-	logger.SetOutput(io.Discard)
-	entry := logrus.NewEntry(logger)
-	entry.WithField("err", errBoom).Panic("kaboom")
+					if tc.level == logrus.FatalLevel {
+						assert.Equal(t, 1, exitCode)
+					} else {
+						assert.Zero(t, exitCode)
+					}
+				})
+			}
+		})
+	}
 }
 
 const (
@@ -428,6 +509,28 @@ func TestEntryWithIncorrectField(t *testing.T) {
 	assert.Equal(t, `skipping unsupported field "funcPtr"`, getErr(t, &buf, eWithFuncPtr))
 }
 
+// TestEntryMultipleIncorrectFields verifies that errors from unsupported
+// field values accumulate when deriving entries.
+func TestEntryMultipleIncorrectFields(t *testing.T) {
+	var buf bytes.Buffer
+
+	logger := logrus.New()
+	logger.SetFormatter(&logrus.JSONFormatter{})
+	logger.SetOutput(&buf)
+
+	entry := logger.WithField("first", func() {})
+	derived := entry.WithField("second", func() {})
+
+	assert.Equal(t,
+		`skipping unsupported field "first", skipping unsupported field "second"`,
+		getErr(t, &buf, derived))
+
+	// Deriving an entry must not modify the parent's error.
+	assert.Equal(t,
+		`skipping unsupported field "first"`,
+		getErr(t, &buf, entry))
+}
+
 func getErr(t *testing.T, buf *bytes.Buffer, entry *logrus.Entry) string {
 	t.Helper()
 
@@ -439,20 +542,6 @@ func getErr(t *testing.T, buf *bytes.Buffer, entry *logrus.Entry) string {
 
 	got, _ := data[logrus.FieldKeyLogrusError].(string)
 	return got
-}
-
-func TestEntryLogfLevel(t *testing.T) {
-	var buffer bytes.Buffer
-	logger := logrus.New()
-	logger.SetOutput(&buffer)
-	logger.SetLevel(logrus.InfoLevel)
-	entry := logrus.NewEntry(logger)
-
-	entry.Logf(logrus.DebugLevel, "%s", "debug")
-	assert.NotContains(t, buffer.String(), "debug")
-
-	entry.Logf(logrus.WarnLevel, "%s", "warn")
-	assert.Contains(t, buffer.String(), "warn")
 }
 
 func TestEntryLoggerMutationRace(t *testing.T) {
@@ -653,4 +742,105 @@ func TestEntryDataIsMutable(t *testing.T) {
 		"two":   2,
 		"three": 3,
 	}, hook.Entries[1].Data)
+}
+
+// TestEntrySerialization verifies that Bytes and String return the
+// formatted entry and propagate formatting errors. Unlike Bytes,
+// String discards partial output when formatting fails.
+func TestEntrySerialization(t *testing.T) {
+	logger := logrus.New()
+	formatErr := errors.New("formatting failed")
+
+	tests := []struct {
+		doc        string
+		formatter  logrus.Formatter
+		wantBytes  string
+		wantString string
+		wantErr    error
+	}{
+		{
+			doc: "success",
+			formatter: &logrus.TextFormatter{
+				DisableColors:    true,
+				DisableTimestamp: true,
+			},
+			wantBytes:  "level=info msg=test key=value\n",
+			wantString: "level=info msg=test key=value\n",
+		},
+		{
+			doc:       "formatting error",
+			formatter: partialErrorFormatter{err: formatErr},
+			wantBytes: "partial",
+			wantErr:   formatErr,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			logger.SetFormatter(tc.formatter)
+
+			entry := &logrus.Entry{
+				Logger:  logger,
+				Level:   logrus.InfoLevel,
+				Message: "test",
+				Data:    logrus.Fields{"key": "value"},
+			}
+
+			t.Run("Bytes", func(t *testing.T) {
+				got, err := entry.Bytes()
+				require.ErrorIs(t, err, tc.wantErr)
+				assert.Equal(t, tc.wantBytes, string(got))
+			})
+
+			t.Run("String", func(t *testing.T) {
+				got, err := entry.String()
+				require.ErrorIs(t, err, tc.wantErr)
+				assert.Equal(t, tc.wantString, got)
+			})
+		})
+	}
+}
+
+type errWriter struct{ err error }
+
+func (w errWriter) Write([]byte) (int, error) { return 0, w.err }
+
+// TestEntryWriteErrors verifies that formatting and writing failures
+// do not prevent subsequent logging.
+func TestEntryWriteErrors(t *testing.T) {
+	t.Run("formatter error", func(t *testing.T) {
+		var buf bytes.Buffer
+
+		logger := logrus.New()
+		logger.SetOutput(&buf)
+		logger.SetFormatter(partialErrorFormatter{err: errors.New("formatting failed")})
+
+		logger.Info("test")
+		assert.Empty(t, buf.String())
+
+		logger.SetFormatter(&logrus.TextFormatter{
+			DisableColors:    true,
+			DisableTimestamp: true,
+		})
+
+		logger.Info("recovered")
+		assert.Equal(t, "level=info msg=recovered\n", buf.String())
+	})
+
+	t.Run("writer error", func(t *testing.T) {
+		logger := logrus.New()
+		logger.SetOutput(errWriter{err: io.ErrClosedPipe})
+		logger.SetFormatter(&logrus.TextFormatter{
+			DisableColors:    true,
+			DisableTimestamp: true,
+		})
+
+		logger.Info("test")
+
+		var buf bytes.Buffer
+		logger.SetOutput(&buf)
+		logger.Info("recovered")
+
+		assert.Equal(t, "level=info msg=recovered\n", buf.String())
+	})
 }

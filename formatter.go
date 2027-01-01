@@ -40,23 +40,27 @@ type Formatter interface {
 	Format(*Entry) ([]byte, error)
 }
 
-// This is to not silently overwrite `time`, `msg`, `func` and `level` fields when
-// dumping it. If this code wasn't there doing:
+// prefixFieldClashes prefixes user fields that conflict with reserved
+// field names to prevent them from being overwritten by built-in fields.
+//
+// For example:
 //
 //	logrus.WithField("level", 1).Info("hello")
 //
-// Would just silently drop the user provided level. Instead with this code
-// it'll logged as:
+// produces:
 //
-//	{"level": "info", "fields.level": 1, "msg": "hello", "time": "..."}
+//	{"level":"info","fields.level":1,"msg":"hello","time":"..."}
 //
-// It's not exported because it's still using Data in an opinionated way. It's to
-// avoid code duplication between the two default formatters.
-func prefixFieldClashes(data Fields, fieldMap FieldMap, reportCaller bool) {
-	timeKey := fieldMap.resolve(FieldKeyTime)
-	if t, ok := data[timeKey]; ok {
-		data["fields."+timeKey] = t
-		delete(data, timeKey)
+// Reserved field names honor FieldMap and remain reserved even if their
+// built-in values are not emitted, except for the timestamp field when
+// disableTimestamp is true and caller fields when reportCaller is false.
+func prefixFieldClashes(data Fields, fieldMap FieldMap, reportCaller, disableTimestamp bool) {
+	if !disableTimestamp {
+		timeKey := fieldMap.resolve(FieldKeyTime)
+		if t, ok := data[timeKey]; ok {
+			data["fields."+timeKey] = t
+			delete(data, timeKey)
+		}
 	}
 
 	msgKey := fieldMap.resolve(FieldKeyMsg)

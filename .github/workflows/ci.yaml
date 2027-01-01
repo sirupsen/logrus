@@ -25,34 +25,62 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
       - name: Install golangci-lint
-        uses: golangci/golangci-lint-action@82606bf257cbaff209d206a39f5134f0cfbfd2ee # v9.2.1
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+
+  cross-matrix:
+    name: Prepare cross-build matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      goos: ${{ steps.matrix.outputs.goos }}
+    steps:
+      - name: Install Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - name: Generate matrix
+        id: matrix
+        run: |
+          echo "goos=$(go tool dist list | cut -d/ -f1 | sort -u | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
 
   cross:
-    name: Cross
-    timeout-minutes: 10
-    runs-on: ubuntu-latest
+    name: Cross (${{ matrix.goos }})
+    needs: cross-matrix
+    timeout-minutes: 15
+    # ARM64 runners are noticeably faster for cross-compilation.
+    runs-on: ubuntu-26.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        goos: ${{ fromJSON(needs.cross-matrix.outputs.goos) }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
       - name: Build
+        env:
+          GOOS: ${{ matrix.goos }}
         run: |
-          for target in $(go tool dist list); do
-            echo "Building for $target"
-            GOOS=${target%/*} GOARCH=${target#*/} go build ./...
+          for target in $(go tool dist list | grep "^${GOOS}/"); do
+            GOARCH=${target#*/} \
+              /usr/bin/time -f "Building for $target: %es" go build ./...
           done
 
   test:
     name: Unit test
+    permissions:
+      contents: read
+      id-token: write # needed for CodeCov; https://github.com/codecov/codecov-action/blob/v7.1.1/README.md#using-oidc
     timeout-minutes: 10
     strategy:
       matrix:
@@ -64,13 +92,20 @@ jobs:
         shell: bash
     steps:
       - name: Checkout code
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ matrix.go-version }}
       - name: Test
-        run: go test -race -v ./...
+        run: go test -race -v -coverpkg=./... -covermode=atomic -coverprofile=coverage.txt ./...
+      - name: Send to Codecov
+        if: matrix.go-version == 'stable'
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
+        with:
+          use_oidc: true
+          files: ./coverage.txt
+          disable_search: true
 
   tinygo:
     name: TinyGo
@@ -85,9 +120,9 @@ jobs:
     runs-on: ${{ matrix.platform }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ matrix.go-version }}
       - name: Install TinyGo
@@ -98,13 +133,15 @@ jobs:
           sudo dpkg -i "${tinygo_deb}"
           tinygo version
         env:
-          TINYGO_VERSION: 0.44.0
-          TINYGO_CHECKSUM: "sha256:8810b20d88236a1353e35641a6a56df1720a7db97006aacc2c6656a3bb090b74"
+          TINYGO_VERSION: 0.45.0
+          TINYGO_CHECKSUM: "sha256:f34269122b1dc0982f80d6a95483cffeecdb661f49e81b4307729dd7a33e96ce"
       - name: Test
-        # Run with "safe" tag to avoid "panic: reflect.Value has no flag field"
-        # coming from go-spew (or the next testify version);
-        # https://github.com/davecgh/go-spew/blob/v1.1.1/spew/bypass.go#L105-L109
-        # https://github.com/stretchr/testify/blob/001eb7946baf451879253643e4ce4b38eaa0d4a7/internal/spew/bypass.go#L106-L110
+        # Run with the "safe" tag to avoid "panic: reflect.Value has no flag field"
+        # in testify's internal spew implementation, which assumes gc's reflect.Value layout.
+        # https://github.com/stretchr/testify/blob/v1.12.1/internal/spew/bypass.go#L106-L110
+        #
+        # TODO(thaJeztah): Remove "-tags safe" once testify's build constraints account for TinyGo.
+        # https://github.com/stretchr/testify/blob/v1.12.1/internal/spew/bypass.go#L21-L22
         run: tinygo test -tags safe -v ./...
       - name: Test Windows (cross-compile)
         run: GOOS=windows tinygo test -tags safe -v -c .

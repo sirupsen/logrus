@@ -151,7 +151,7 @@ func (f *TextFormatter) Format(entry *Entry) ([]byte, error) {
 
 	caller := entry.Caller
 	hasCaller := caller != nil
-	prefixFieldClashes(data, f.FieldMap, hasCaller)
+	prefixFieldClashes(data, f.FieldMap, hasCaller, f.DisableTimestamp)
 	keys := make([]string, 0, len(data))
 	for k := range data {
 		keys = append(keys, k)
@@ -221,7 +221,7 @@ func (f *TextFormatter) printPlain(b *bytes.Buffer, entry *Entry, keys []string,
 	for _, key := range fixedKeys {
 		var value any
 		switch {
-		case key == f.FieldMap.resolve(FieldKeyTime):
+		case !f.DisableTimestamp && key == f.FieldMap.resolve(FieldKeyTime):
 			if f.TimestampFormat == "" {
 				value = entry.Time.Format(defaultTimestampFormat)
 			} else {
@@ -249,7 +249,7 @@ func (f *TextFormatter) printPlain(b *bytes.Buffer, entry *Entry, keys []string,
 func (f *TextFormatter) printColored(b *bytes.Buffer, entry *Entry, keys []string, data Fields) {
 	// Remove a single newline if it already exists in the message to keep
 	// the behavior of logrus text_formatter the same as the stdlib log package
-	entry.Message = strings.TrimSuffix(entry.Message, "\n")
+	message := strings.TrimSuffix(entry.Message, "\n")
 
 	var callerText string
 	if caller := entry.Caller; caller != nil {
@@ -275,15 +275,15 @@ func (f *TextFormatter) printColored(b *bytes.Buffer, entry *Entry, keys []strin
 	levelText := levelPrefix(entry.Level, f.DisableLevelTruncation, f.PadLevelText)
 	switch {
 	case f.DisableTimestamp:
-		_, _ = fmt.Fprintf(b, "%s%s %-44s ", levelText, callerText, entry.Message)
+		_, _ = fmt.Fprintf(b, "%s%s %-44s ", levelText, callerText, message)
 	case !f.FullTimestamp:
-		_, _ = fmt.Fprintf(b, "%s[%04d]%s %-44s ", levelText, int(entry.Time.Sub(baseTimestamp)/time.Second), callerText, entry.Message)
+		_, _ = fmt.Fprintf(b, "%s[%04d]%s %-44s ", levelText, int(entry.Time.Sub(baseTimestamp)/time.Second), callerText, message)
 	default:
 		timestampFormat := f.TimestampFormat
 		if timestampFormat == "" {
 			timestampFormat = defaultTimestampFormat
 		}
-		_, _ = fmt.Fprintf(b, "%s[%s]%s %-44s ", levelText, entry.Time.Format(timestampFormat), callerText, entry.Message)
+		_, _ = fmt.Fprintf(b, "%s[%s]%s %-44s ", levelText, entry.Time.Format(timestampFormat), callerText, message)
 	}
 
 	if !f.DisableSorting {
@@ -323,6 +323,10 @@ func (f *TextFormatter) appendKeyValue(b *bytes.Buffer, key string, value any) {
 }
 
 func (f *TextFormatter) appendValue(b *bytes.Buffer, value any) {
+	// Scratch buffer large enough for numeric values and short formatted
+	// values, avoiding allocations in common cases.
+	var raw [64]byte
+
 	// Fast paths.
 	switch v := value.(type) {
 	case string:
@@ -332,8 +336,13 @@ func (f *TextFormatter) appendValue(b *bytes.Buffer, value any) {
 		f.appendBytes(b, v)
 		return
 	case bool:
-		var raw [8]byte
 		f.appendBytes(b, strconv.AppendBool(raw[:0], v))
+		return
+	case nil:
+		f.appendString(b, "<nil>")
+		return
+	case fmt.Formatter:
+		f.appendBytes(b, fmt.Append(raw[:0], v))
 		return
 	case error:
 		f.appendError(b, v)
@@ -344,7 +353,6 @@ func (f *TextFormatter) appendValue(b *bytes.Buffer, value any) {
 	}
 
 	// Handle common primitives.
-	var raw [64]byte
 	var num []byte
 
 	switch v := value.(type) {
@@ -378,7 +386,7 @@ func (f *TextFormatter) appendValue(b *bytes.Buffer, value any) {
 		num = strconv.AppendFloat(raw[:0], v, 'g', -1, 64)
 
 	default:
-		f.appendString(b, fmt.Sprint(value))
+		f.appendBytes(b, fmt.Append(raw[:0], value))
 		return
 	}
 
@@ -396,8 +404,7 @@ func (f *TextFormatter) appendString(b *bytes.Buffer, s string) {
 		return
 	}
 
-	var tmp [128]byte
-	b.Write(strconv.AppendQuote(tmp[:0], s))
+	appendQuoted(b, s)
 }
 
 func (f *TextFormatter) appendBytes(b *bytes.Buffer, bs []byte) {
@@ -411,8 +418,18 @@ func (f *TextFormatter) appendBytes(b *bytes.Buffer, bs []byte) {
 		return
 	}
 
+	appendQuoted(b, string(bs))
+}
+
+func appendQuoted(b *bytes.Buffer, s string) {
+	// Keep the stack scratch space for small buffers. Escaping can still
+	// expand the result beyond the available space.
 	var tmp [128]byte
-	b.Write(strconv.AppendQuote(tmp[:0], string(bs)))
+	dst := tmp[:0]
+	if b.Available() >= len(tmp) && b.Available() >= len(s)+2 {
+		dst = b.AvailableBuffer()
+	}
+	b.Write(strconv.AppendQuote(dst, s))
 }
 
 func (f *TextFormatter) appendNumeric(b *bytes.Buffer, out []byte) {

@@ -2,6 +2,25 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.10.3
+
+Fixes:
+
+  * Fix a regression introduced in v1.10.0 where `TextFormatter` did not
+    honor `fmt.Formatter` precedence over `error` and `fmt.Stringer`.
+  * Fix `PrintFn` evaluating its callback even when `InfoLevel` is disabled.
+  * Fix splitting of oversized log messages containing multi-byte characters.
+  * Preserve user-provided timestamp fields in `JSONFormatter` and
+    `TextFormatter` when `DisableTimestamp` is set, including timestamp
+    fields remapped through `FieldMap`.
+  * Prevent `JSONFormatter` from panicking when logging errors whose
+    `Error` method panics, including errors with nil pointer receivers.
+
+Changed:
+
+  * Reduce allocations when formatting field values without a dedicated
+    fast path in `TextFormatter`.
+
 ## 1.10.2
 
 Changed:

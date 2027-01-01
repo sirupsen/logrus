@@ -1,3 +1,9 @@
+// Package writer provides a Logrus hook that sends log entries to an
+// [io.Writer] based on their log level.
+//
+// Multiple hooks can be used to route logs to different destinations,
+// such as sending warnings and errors to stderr and informational
+// and diagnostic messages to stdout.
 package writer
 
 import (
@@ -21,7 +27,10 @@ func (hook *Hook) Fire(entry *logrus.Entry) error {
 	if err != nil {
 		return err
 	}
-	_, err = hook.Writer.Write(line)
+	n, err := hook.Writer.Write(line)
+	if n < len(line) && err == nil {
+		return io.ErrShortWrite
+	}
 	return err
 }
 

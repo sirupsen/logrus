@@ -2,12 +2,14 @@ package logrus
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"runtime"
 	"slices"
-	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,386 +18,980 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestFormatting(t *testing.T) {
-	var buf bytes.Buffer
-
-	tf := &TextFormatter{
-		DisableColors:    true,
-		DisableTimestamp: true,
-	}
-
-	logger := New()
-	logger.SetOutput(&buf)
-	logger.SetFormatter(tf)
-
-	tests := []struct {
-		value    string
-		expected string
-	}{
-		{`foo`, "level=info test=foo\n"},
-	}
-
-	for _, tc := range tests {
-		buf.Reset()
-		logger.WithField("test", tc.value).Info("")
-
-		if buf.String() != tc.expected {
-			t.Errorf("formatting expected for %q (result was %q instead of %q)", tc.value, buf.String(), tc.expected)
-		}
-	}
-}
-
-func TestQuoting(t *testing.T) {
-	var buf bytes.Buffer
-
-	tf := &TextFormatter{DisableColors: true}
-
-	logger := New()
-	logger.SetOutput(&buf)
-	logger.SetFormatter(tf)
-
-	checkQuoting := func(q bool, value any) {
-		buf.Reset()
-		logger.WithField("test", value).Info("")
-
-		_, after, _ := bytes.Cut(buf.Bytes(), []byte("test="))
-		cont := bytes.Contains(after, []byte("\""))
-		if cont != q {
-			if q {
-				t.Errorf("quoting expected for: %#v", value)
-			} else {
-				t.Errorf("quoting not expected for: %#v", value)
-			}
-		}
-	}
-
-	checkQuoting(false, "")
-	checkQuoting(false, "abcd")
-	checkQuoting(false, "v1.0")
-	checkQuoting(false, "1234567890")
-	checkQuoting(false, "/foobar")
-	checkQuoting(false, "foo_bar")
-	checkQuoting(false, "foo@bar")
-	checkQuoting(false, "foobar^")
-	checkQuoting(false, "+/-_^@f.oobar")
-	checkQuoting(true, "foo\n\rbar")
-	checkQuoting(true, "foobar$")
-	checkQuoting(true, "&foobar")
-	checkQuoting(true, "x y")
-	checkQuoting(true, "x,y")
-
-	// New/explicit: bool fast path (never needs quoting unless forced).
-	checkQuoting(false, true)
-	checkQuoting(false, false)
-
-	// New/explicit: numeric fast path (never needs quoting unless forced).
-	checkQuoting(false, 0)
-	checkQuoting(false, int64(-123))
-	checkQuoting(false, uint64(123))
-	checkQuoting(false, float64(3.14))
-
-	// New/explicit: []byte fast path.
-	checkQuoting(false, []byte("abcd"))
-	checkQuoting(true, []byte("x y"))
-
-	// Error path (string fast path via Error()).
-	checkQuoting(false, errors.New("invalid"))
-	checkQuoting(true, errors.New("invalid argument"))
-
-	// Test for quoting empty fields.
-	tf.QuoteEmptyFields = true
-	checkQuoting(true, "")
-	checkQuoting(false, "abcd")
-	checkQuoting(true, "foo\n\rbar")
-	checkQuoting(true, errors.New("invalid argument"))
-
-	// New/explicit: QuoteEmptyFields shouldn't affect non-empty primitives.
-	checkQuoting(false, 0)
-	checkQuoting(false, true)
-	checkQuoting(false, []byte("abcd"))
-
-	// Test forcing quotes.
-	tf.ForceQuote = true
-	checkQuoting(true, "")
-	checkQuoting(true, "abcd")
-	checkQuoting(true, "foo\n\rbar")
-	checkQuoting(true, errors.New("invalid argument"))
-
-	// New/explicit: ForceQuote should quote numeric/bool/[]byte too.
-	checkQuoting(true, 0)
-	checkQuoting(true, true)
-	checkQuoting(true, []byte("abcd"))
-
-	// Test forcing quotes when also disabling them.
-	tf.DisableQuote = true
-	checkQuoting(true, "")
-	checkQuoting(true, "abcd")
-	checkQuoting(true, "foo\n\rbar")
-	checkQuoting(true, errors.New("invalid argument"))
-
-	// Test disabling quotes
-	tf.ForceQuote = false
-	tf.QuoteEmptyFields = false
-	checkQuoting(false, "")
-	checkQuoting(false, "abcd")
-	checkQuoting(false, "foo\n\rbar")
-	checkQuoting(false, errors.New("invalid argument"))
-
-	// New/explicit: DisableQuote should keep primitives unquoted.
-	checkQuoting(false, 0)
-	checkQuoting(false, true)
-	checkQuoting(false, []byte("x y"))
-}
-
-func TestEscaping(t *testing.T) {
-	var buf bytes.Buffer
-
-	tf := &TextFormatter{DisableColors: true}
-
-	logger := New()
-	logger.SetOutput(&buf)
-	logger.SetFormatter(tf)
-
-	ts := time.Now()
-
-	tests := []struct {
-		value    any
-		expected string
-	}{
-		{`ba"r`, `ba\"r`},
-		{`ba'r`, `ba'r`},
-		{ts, fmt.Sprintf("\"%s\"", ts.String())},
-		{errors.New("error: something went wrong"), "\"error: something went wrong\""},
-	}
-
-	for _, tc := range tests {
-		buf.Reset()
-		logger.WithField("test", tc.value).Info("")
-
-		if !bytes.Contains(buf.Bytes(), []byte(tc.expected)) {
-			t.Errorf("escaping expected for %q (result was %q instead of %q)", tc.value, buf.String(), tc.expected)
-		}
-	}
-}
-
-func TestTimestampFormat(t *testing.T) {
-	checkTimeStr := func(format string) {
-		customFormatter := &TextFormatter{DisableColors: true, TimestampFormat: format}
-		customStr, _ := customFormatter.Format(WithField("test", "test"))
-		timeStart := bytes.Index(customStr, ([]byte)("time="))
-		timeEnd := bytes.Index(customStr, ([]byte)("level="))
-		timeStr := customStr[timeStart+5+len("\"") : timeEnd-1-len("\"")]
-		if format == "" {
-			format = time.RFC3339
-		}
-		_, e := time.Parse(format, (string)(timeStr))
-		if e != nil {
-			t.Errorf("time string \"%s\" did not match provided time format \"%s\": %s", timeStr, format, e)
-		}
-	}
-
-	checkTimeStr("2006-01-02T15:04:05.000000000Z07:00")
-	checkTimeStr("Mon Jan _2 15:04:05 2006")
-	checkTimeStr("")
-}
-
-func TestDisableLevelTruncation(t *testing.T) {
+// TestTextFormatterFieldMap verifies that built-in fields can be renamed
+// without changing their values or retaining their original keys.
+func TestTextFormatterFieldMap(t *testing.T) {
+	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	entry := &Entry{
-		Time:    time.Now(),
-		Message: "testing",
-	}
-	checkDisableTruncation := func(disabled bool, level Level) {
-		tf := &TextFormatter{
-			DisableLevelTruncation: disabled,
-			ForceColors:            true,
-			DisableTimestamp:       true,
-		}
-		entry.Level = level
-		out, err := tf.Format(entry)
-		if err != nil {
-			t.Errorf("error formatting log entry: %s", err)
-		}
-		logLine := string(out)
-		if disabled {
-			expected := strings.ToUpper(level.String())
-			if !strings.Contains(logLine, expected) {
-				t.Errorf("level string expected to be %s when truncation disabled", expected)
-			}
-		} else {
-			expected := strings.ToUpper(level.String())
-			if len(level.String()) > 4 {
-				if strings.Contains(logLine, expected) {
-					t.Errorf("level string %s expected to be truncated to %s when truncation is enabled", expected, expected[0:4])
-				}
-			} else {
-				if !strings.Contains(logLine, expected) {
-					t.Errorf("level string expected to be %s when truncation is enabled and level string is below truncation threshold", expected)
-				}
-			}
-		}
+		Message: "oh hai",
+		Level:   InfoLevel,
+		Time:    ts,
 	}
 
-	checkDisableTruncation(true, DebugLevel)
-	checkDisableTruncation(true, InfoLevel)
-	checkDisableTruncation(false, ErrorLevel)
-	checkDisableTruncation(false, InfoLevel)
-}
-
-func TestPadLevelText(t *testing.T) {
-	// A note for future maintainers / committers:
-	//
-	// This test denormalizes the level text as a part of its assertions.
-	// Because of that, its not really a "unit test" of the PadLevelText functionality.
-	// So! Many apologies to the potential future person who has to rewrite this test
-	// when they are changing some completely unrelated functionality.
-	params := []struct {
-		name            string
-		level           Level
-		paddedLevelText string
+	tests := []struct {
+		doc      string
+		fieldMap FieldMap
+		want     string
 	}{
 		{
-			name:            "PanicLevel",
-			level:           PanicLevel,
-			paddedLevelText: "PANIC  ", // 2 extra spaces
+			doc:      "message",
+			fieldMap: FieldMap{FieldKeyMsg: "message"},
+			want:     `time="2026-01-02T03:04:05Z" level=info message="oh hai"`,
 		},
 		{
-			name:            "FatalLevel",
-			level:           FatalLevel,
-			paddedLevelText: "FATAL  ", // 2 extra spaces
+			doc:      "level",
+			fieldMap: FieldMap{FieldKeyLevel: "somelevel"},
+			want:     `time="2026-01-02T03:04:05Z" somelevel=info msg="oh hai"`,
 		},
 		{
-			name:            "ErrorLevel",
-			level:           ErrorLevel,
-			paddedLevelText: "ERROR  ", // 2 extra spaces
-		},
-		{
-			name:  "WarnLevel",
-			level: WarnLevel,
-			// WARNING is already the max length, so we don't need to assert a paddedLevelText
-		},
-		{
-			name:            "DebugLevel",
-			level:           DebugLevel,
-			paddedLevelText: "DEBUG  ", // 2 extra spaces
-		},
-		{
-			name:            "TraceLevel",
-			level:           TraceLevel,
-			paddedLevelText: "TRACE  ", // 2 extra spaces
-		},
-		{
-			name:            "InfoLevel",
-			level:           InfoLevel,
-			paddedLevelText: "INFO   ", // 3 extra spaces
+			doc:      "timestamp",
+			fieldMap: FieldMap{FieldKeyTime: "timeywimey"},
+			want:     `timeywimey="2026-01-02T03:04:05Z" level=info msg="oh hai"`,
 		},
 	}
 
-	// We create a "default" TextFormatter to do a control test.
-	// We also create a TextFormatter with PadLevelText, which is the parameter we want to do our most relevant assertions against.
-	tfDefault := TextFormatter{ForceColors: true}
-	tfWithPadding := TextFormatter{ForceColors: true, PadLevelText: true}
-
-	for _, val := range params {
-		t.Run(val.name, func(t *testing.T) {
-			out, err := tfDefault.Format(&Entry{Level: val.level})
-			if err != nil {
-				t.Errorf("error formatting log entry: %s", err)
-			}
-			logLineDefault := string(out)
-
-			out, err = tfWithPadding.Format(&Entry{Level: val.level})
-			if err != nil {
-				t.Errorf("error formatting log entry: %s", err)
-			}
-			logLineWithPadding := string(out)
-
-			// Control: the level text should not be padded by default
-			if val.paddedLevelText != "" && strings.Contains(logLineDefault, val.paddedLevelText) {
-				t.Errorf("log line %q should not contain the padded level text %q by default", logLineDefault, val.paddedLevelText)
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			f := &TextFormatter{
+				DisableColors: true,
+				FieldMap:      tc.fieldMap,
 			}
 
-			// Assertion: the level text should still contain the string representation of the level
-			if !strings.Contains(strings.ToLower(logLineWithPadding), val.level.String()) {
-				t.Errorf("log line %q should contain the level text %q when padding is enabled", logLineWithPadding, val.level.String())
-			}
+			b, err := f.Format(entry)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want+"\n", string(b))
+		})
+	}
+}
 
-			// Assertion: the level text should be in its padded form now
-			if val.paddedLevelText != "" && !strings.Contains(logLineWithPadding, val.paddedLevelText) {
-				t.Errorf("log line %q should contain the padded level text %q when padding is enabled", logLineWithPadding, val.paddedLevelText)
+// TestTextFormatterFieldClashes verifies that user fields conflicting with
+// built-in fields are prefixed without losing their values.
+func TestTextFormatterFieldClashes(t *testing.T) {
+	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+	tests := []struct {
+		doc              string
+		fieldMap         FieldMap
+		disableTimestamp bool
+		fields           Fields
+		wantPlain        string
+		wantColored      string
+	}{
+		{
+			doc: "default keys",
+			fields: Fields{
+				"time":         "user time",
+				"msg":          "user message",
+				"level":        "user level",
+				"logrus_error": "user error",
+				"other":        "untouched",
+			},
+			wantPlain: `time="2026-01-02T03:04:05Z" level=info msg="oh hai"` +
+				` fields.level="user level"` +
+				` fields.logrus_error="user error"` +
+				` fields.msg="user message"` +
+				` fields.time="user time"` +
+				` other=untouched`,
+			wantColored: "\x1b[36mINFO\x1b[0m[2026-01-02T03:04:05Z]" +
+				fmt.Sprintf(" %-44s ", "oh hai") +
+				" \x1b[36mfields.level\x1b[0m=\"user level\"" +
+				" \x1b[36mfields.logrus_error\x1b[0m=\"user error\"" +
+				" \x1b[36mfields.msg\x1b[0m=\"user message\"" +
+				" \x1b[36mfields.time\x1b[0m=\"user time\"" +
+				" \x1b[36mother\x1b[0m=untouched",
+		},
+		{
+			doc: "remapped keys",
+			fieldMap: FieldMap{
+				FieldKeyTime:        "@timestamp",
+				FieldKeyMsg:         "@message",
+				FieldKeyLevel:       "@level",
+				FieldKeyLogrusError: "@error",
+			},
+			fields: Fields{
+				"@timestamp":   "user time",
+				"@message":     "user message",
+				"@level":       "user level",
+				"@error":       "user error",
+				"time":         "time",
+				"msg":          "msg",
+				"level":        "level",
+				"logrus_error": "logrus_error",
+			},
+			wantPlain: `@timestamp="2026-01-02T03:04:05Z" @level=info @message="oh hai"` +
+				` fields.@error="user error"` +
+				` fields.@level="user level"` +
+				` fields.@message="user message"` +
+				` fields.@timestamp="user time"` +
+				` level=level logrus_error=logrus_error msg=msg time=time`,
+			wantColored: "\x1b[36mINFO\x1b[0m[2026-01-02T03:04:05Z]" +
+				fmt.Sprintf(" %-44s ", "oh hai") +
+				" \x1b[36mfields.@error\x1b[0m=\"user error\"" +
+				" \x1b[36mfields.@level\x1b[0m=\"user level\"" +
+				" \x1b[36mfields.@message\x1b[0m=\"user message\"" +
+				" \x1b[36mfields.@timestamp\x1b[0m=\"user time\"" +
+				" \x1b[36mlevel\x1b[0m=level" +
+				" \x1b[36mlogrus_error\x1b[0m=logrus_error" +
+				" \x1b[36mmsg\x1b[0m=msg" +
+				" \x1b[36mtime\x1b[0m=time",
+		},
+		{
+			doc:              "timestamp disabled",
+			disableTimestamp: true,
+			fields: Fields{
+				"time": "user time",
+			},
+			wantPlain: `level=info msg="oh hai" time="user time"`,
+			wantColored: "\x1b[36mINFO\x1b[0m" +
+				fmt.Sprintf(" %-44s ", "oh hai") +
+				" \x1b[36mtime\x1b[0m=\"user time\"",
+		},
+		{
+			doc:              "remapped timestamp disabled",
+			disableTimestamp: true,
+			fieldMap: FieldMap{
+				FieldKeyTime: "@timestamp",
+			},
+			fields: Fields{
+				"time":       "time",
+				"@timestamp": "user time",
+			},
+			wantPlain: `level=info msg="oh hai" @timestamp="user time" time=time`,
+			wantColored: "\x1b[36mINFO\x1b[0m" +
+				fmt.Sprintf(" %-44s ", "oh hai") +
+				" \x1b[36m@timestamp\x1b[0m=\"user time\"" +
+				" \x1b[36mtime\x1b[0m=time",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			for _, colored := range []bool{false, true} {
+				t.Run(fmt.Sprintf("colored=%t", colored), func(t *testing.T) {
+					f := &TextFormatter{
+						ForceColors:      colored,
+						DisableColors:    !colored,
+						DisableTimestamp: tc.disableTimestamp,
+						FullTimestamp:    true,
+						FieldMap:         tc.fieldMap,
+					}
+
+					b, err := f.Format(&Entry{
+						Data:    tc.fields,
+						Message: "oh hai",
+						Level:   InfoLevel,
+						Time:    ts,
+					})
+					require.NoError(t, err)
+
+					want := tc.wantPlain
+					if colored {
+						want = tc.wantColored
+					}
+					assert.Equal(t, want+"\n", string(b))
+				})
 			}
 		})
 	}
 }
 
-func TestDisableTimestampWithColoredOutput(t *testing.T) {
-	tf := &TextFormatter{DisableTimestamp: true, ForceColors: true}
+// TestTextFormatterTimestamp verifies timestamp formatting and suppression
+// in both plain and colored output.
+func TestTextFormatterTimestamp(t *testing.T) {
+	ts := time.Date(2026, 1, 2, 3, 4, 5, 123456789, time.UTC)
 
-	b, _ := tf.Format(WithField("test", "test"))
-	if strings.Contains(string(b), "[0000]") {
-		t.Error("timestamp not expected when DisableTimestamp is true")
+	tests := []struct {
+		doc     string
+		format  string
+		disable bool
+		want    string
+	}{
+		{
+			doc:  "default",
+			want: "2026-01-02T03:04:05Z",
+		},
+		{
+			doc:    "nanoseconds",
+			format: time.RFC3339Nano,
+			want:   "2026-01-02T03:04:05.123456789Z",
+		},
+		{
+			doc:    "custom",
+			format: time.ANSIC,
+			want:   "Fri Jan  2 03:04:05 2026",
+		},
+		{
+			doc:     "disabled",
+			disable: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			for _, colored := range []bool{false, true} {
+				t.Run(fmt.Sprintf("colored=%t", colored), func(t *testing.T) {
+					f := &TextFormatter{
+						ForceColors:      colored,
+						DisableColors:    !colored,
+						DisableTimestamp: tc.disable,
+						FullTimestamp:    true,
+						TimestampFormat:  tc.format,
+					}
+
+					b, err := f.Format(&Entry{
+						Level:   InfoLevel,
+						Time:    ts,
+						Message: "test",
+					})
+					require.NoError(t, err)
+
+					if colored {
+						want := "\x1b[36mINFO\x1b[0m"
+						if !tc.disable {
+							want += "[" + tc.want + "]"
+						}
+						want += fmt.Sprintf(" %-44s ", "test")
+						assert.Equal(t, want+"\n", string(b))
+					} else {
+						want := "level=info msg=test"
+						if !tc.disable {
+							want = "time=" + strconv.Quote(tc.want) + " " + want
+						}
+						assert.Equal(t, want+"\n", string(b))
+					}
+				})
+			}
+		})
+	}
+
+	t.Run("relative", func(t *testing.T) {
+		f := &TextFormatter{ForceColors: true}
+
+		b, err := f.Format(&Entry{
+			Level:   InfoLevel,
+			Time:    baseTimestamp.Add(42 * time.Second),
+			Message: "test",
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "\x1b[36mINFO\x1b[0m[0042]"+fmt.Sprintf(" %-44s \n", "test"), string(b))
+	})
+}
+
+// TestTextFormatterCaller verifies caller formatting in plain and colored
+// output, including customization and suppression by CallerPrettyfier.
+func TestTextFormatterCaller(t *testing.T) {
+	caller := &runtime.Frame{
+		Function: "pkg.Fn",
+		File:     "f.go",
+		Line:     10,
+	}
+
+	tests := []struct {
+		doc         string
+		caller      *runtime.Frame
+		prettyfier  func(*runtime.Frame) (string, string)
+		wantPlain   string
+		wantColored string
+	}{
+		{
+			doc: "no caller",
+		},
+		{
+			doc:         "default",
+			caller:      caller,
+			wantPlain:   ` func=pkg.Fn file="f.go:10"`,
+			wantColored: "f.go:10 pkg.Fn()",
+		},
+		{
+			doc:         "no function",
+			caller:      &runtime.Frame{File: "f.go", Line: 10},
+			wantPlain:   ` file="f.go:10"`,
+			wantColored: "f.go:10",
+		},
+		{
+			doc:    "custom",
+			caller: caller,
+			prettyfier: func(*runtime.Frame) (string, string) {
+				return "customFunc", "customFile"
+			},
+			wantPlain:   " func=customFunc file=customFile",
+			wantColored: "customFile customFunc",
+		},
+		{
+			doc:    "suppress function",
+			caller: caller,
+			prettyfier: func(*runtime.Frame) (string, string) {
+				return "", "customFile"
+			},
+			wantPlain:   " file=customFile",
+			wantColored: "customFile",
+		},
+		{
+			doc:    "suppress file",
+			caller: caller,
+			prettyfier: func(*runtime.Frame) (string, string) {
+				return "customFunc", ""
+			},
+			wantPlain:   " func=customFunc",
+			wantColored: "customFunc",
+		},
+		{
+			doc:    "suppress both",
+			caller: caller,
+			prettyfier: func(*runtime.Frame) (string, string) {
+				return "", ""
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			for _, colored := range []bool{false, true} {
+				t.Run(fmt.Sprintf("colored=%t", colored), func(t *testing.T) {
+					f := &TextFormatter{
+						ForceColors:      colored,
+						DisableColors:    !colored,
+						DisableTimestamp: true,
+						CallerPrettyfier: tc.prettyfier,
+					}
+
+					b, err := f.Format(&Entry{
+						Level:   InfoLevel,
+						Message: "test",
+						Caller:  tc.caller,
+					})
+					require.NoError(t, err)
+
+					if colored {
+						want := "\x1b[36mINFO\x1b[0m" + tc.wantColored +
+							fmt.Sprintf(" %-44s \n", "test")
+						assert.Equal(t, want, string(b))
+					} else {
+						assert.Equal(t, "level=info msg=test"+tc.wantPlain+"\n", string(b))
+					}
+				})
+			}
+		})
 	}
 }
 
-func TestNewlineBehavior(t *testing.T) {
+// TestTextFormatterCallerFieldClashes verifies that user fields conflicting with
+// caller fields are prefixed when caller information is available, even
+// if [TextFormatter.CallerPrettyfier] suppresses the built-in fields.
+// Without caller information, user fields retain their original keys.
+func TestTextFormatterCallerFieldClashes(t *testing.T) {
+	caller := &runtime.Frame{
+		Function: "pkg.Fn",
+		File:     "f.go",
+		Line:     10,
+	}
+
+	tests := []struct {
+		doc         string
+		caller      *runtime.Frame
+		fieldMap    FieldMap
+		prettyfier  func(*runtime.Frame) (string, string)
+		fields      Fields
+		wantPlain   string
+		wantColored string
+	}{
+		{
+			// Regression test for https://github.com/sirupsen/logrus/issues/852.
+			doc: "without caller",
+			fields: Fields{
+				"func": "userfunc",
+				"file": "userfile",
+			},
+			wantPlain: `level=info msg="oh hai" file=userfile func=userfunc`,
+			wantColored: "\x1b[36mINFO\x1b[0m" +
+				fmt.Sprintf(" %-44s ", "oh hai") +
+				" \x1b[36mfile\x1b[0m=userfile" +
+				" \x1b[36mfunc\x1b[0m=userfunc",
+		},
+		{
+			doc:    "with caller",
+			caller: caller,
+			fields: Fields{
+				"func": "userfunc",
+				"file": "userfile",
+			},
+			wantPlain: `level=info msg="oh hai" func=pkg.Fn file="f.go:10"` +
+				` fields.file=userfile fields.func=userfunc`,
+			wantColored: "\x1b[36mINFO\x1b[0mf.go:10 pkg.Fn()" +
+				fmt.Sprintf(" %-44s ", "oh hai") +
+				" \x1b[36mfields.file\x1b[0m=userfile" +
+				" \x1b[36mfields.func\x1b[0m=userfunc",
+		},
+		{
+			// Suppressing caller fields through CallerPrettyfier must not
+			// cause conflicting user fields to reappear under reserved keys.
+			doc:    "caller suppressed",
+			caller: caller,
+			prettyfier: func(*runtime.Frame) (string, string) {
+				return "", ""
+			},
+			fields: Fields{
+				"func": "userfunc",
+				"file": "userfile",
+			},
+			wantPlain: `level=info msg="oh hai" fields.file=userfile fields.func=userfunc`,
+			wantColored: "\x1b[36mINFO\x1b[0m" +
+				fmt.Sprintf(" %-44s ", "oh hai") +
+				" \x1b[36mfields.file\x1b[0m=userfile" +
+				" \x1b[36mfields.func\x1b[0m=userfunc",
+		},
+		{
+			doc:    "remapped caller keys",
+			caller: caller,
+			fieldMap: FieldMap{
+				FieldKeyFunc: "@func",
+				FieldKeyFile: "@file",
+			},
+			fields: Fields{
+				"func":  "userfunc",
+				"file":  "userfile",
+				"@func": "remapped userfunc",
+				"@file": "remapped userfile",
+			},
+			wantPlain: `level=info msg="oh hai" @func=pkg.Fn @file="f.go:10"` +
+				` fields.@file="remapped userfile"` +
+				` fields.@func="remapped userfunc"` +
+				` file=userfile func=userfunc`,
+			wantColored: "\x1b[36mINFO\x1b[0mf.go:10 pkg.Fn()" +
+				fmt.Sprintf(" %-44s ", "oh hai") +
+				" \x1b[36mfields.@file\x1b[0m=\"remapped userfile\"" +
+				" \x1b[36mfields.@func\x1b[0m=\"remapped userfunc\"" +
+				" \x1b[36mfile\x1b[0m=userfile" +
+				" \x1b[36mfunc\x1b[0m=userfunc",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			for _, colored := range []bool{false, true} {
+				t.Run(fmt.Sprintf("colored=%t", colored), func(t *testing.T) {
+					f := &TextFormatter{
+						ForceColors:      colored,
+						DisableColors:    !colored,
+						DisableTimestamp: true,
+						FieldMap:         tc.fieldMap,
+						CallerPrettyfier: tc.prettyfier,
+					}
+
+					b, err := f.Format(&Entry{
+						Message: "oh hai",
+						Level:   InfoLevel,
+						Caller:  tc.caller,
+						Data:    tc.fields,
+					})
+					require.NoError(t, err)
+
+					want := tc.wantPlain
+					if colored {
+						want = tc.wantColored
+					}
+					assert.Equal(t, want+"\n", string(b))
+				})
+			}
+		})
+	}
+}
+
+// TestTextFormatterFieldValueError verifies that errors from unsupported
+// field values are reported without losing valid fields, even when the
+// unsupported value is subsequently replaced.
+func TestTextFormatterFieldValueError(t *testing.T) {
+	tests := []struct {
+		doc     string
+		entry   func(*Logger) *Entry
+		want    string
+		wantErr bool
+	}{
+		{
+			doc: "good value",
+			entry: func(l *Logger) *Entry {
+				return l.WithField("ok", "ok")
+			},
+			want: "ok=ok",
+		},
+		{
+			// If we dropped an unsupported field, the FieldKeyLogrusError should
+			// contain a message that we did.
+			doc: "bad and good value",
+			entry: func(l *Logger) *Entry {
+				return l.WithField("func", func() {}).WithField("ok", "ok")
+			},
+			want:    "ok=ok",
+			wantErr: true,
+		},
+		{
+			// This is testing the current behavior; error is preserved, even if an
+			// unsupported value was dropped and replaced with a supported value for
+			// the same field.
+			doc: "replace bad value",
+			entry: func(l *Logger) *Entry {
+				return l.WithField("func", func() {}).
+					WithField("ok", "ok").
+					WithField("func", "not-a-func")
+			},
+			want:    "func=not-a-func ok=ok",
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			formatter := &TextFormatter{
+				DisableTimestamp: true,
+				DisableColors:    true,
+			}
+			entry := tc.entry(New())
+			entry.Level = InfoLevel
+			entry.Message = "test"
+
+			b, err := formatter.Format(entry)
+			require.NoError(t, err)
+
+			out := string(b)
+			if tc.wantErr {
+				prefix := "level=info msg=test logrus_error="
+				require.True(t, strings.HasPrefix(out, prefix))
+
+				// Verify the error is present without depending on its wording.
+				errorField, fields, ok := strings.Cut(
+					strings.TrimPrefix(out, prefix), " "+tc.want+"\n",
+				)
+				require.True(t, ok)
+				assert.NotEmpty(t, errorField)
+				assert.Empty(t, fields)
+			} else {
+				assert.Equal(t, "level=info msg=test "+tc.want+"\n", out)
+			}
+		})
+	}
+}
+
+// TestTextFormatterFieldValueErrorColored verifies that colored output reports
+// unsupported field values under the mapped name, without passing that name to
+// SortingFunc or losing a user field that has the same name.
+func TestTextFormatterFieldValueErrorColored(t *testing.T) {
+	t.Run("bad value", func(t *testing.T) {
+		var buf bytes.Buffer
+		l := New()
+		l.SetOutput(&buf)
+		l.SetFormatter(&TextFormatter{DisableTimestamp: true, ForceColors: true})
+
+		l.WithField("fn", func() {}).Info("test")
+
+		assert.Contains(t, buf.String(), colorize(InfoLevel, FieldKeyLogrusError)+`="skipping unsupported field \"fn\""`)
+		assert.NotContains(t, buf.String(), colorize(InfoLevel, "fn")+"=")
+	})
+
+	t.Run("conflicting field", func(t *testing.T) {
+		var buf bytes.Buffer
+		var sorted []string
+		l := New()
+		l.SetOutput(&buf)
+		l.SetFormatter(&TextFormatter{
+			DisableTimestamp: true,
+			ForceColors:      true,
+			FieldMap:         FieldMap{FieldKeyLogrusError: "diagnostic"},
+			SortingFunc:      func(keys []string) { sorted = keys },
+		})
+
+		l.WithField("diagnostic", "user").WithField("fn", func() {}).Warn("test")
+
+		assert.Equal(t, []string{"fields.diagnostic"}, sorted)
+		assert.Contains(t, buf.String(), colorize(WarnLevel, "diagnostic")+`="skipping unsupported field \"fn\""`)
+		assert.Contains(t, buf.String(), colorize(WarnLevel, "fields.diagnostic")+"=user")
+	})
+}
+
+type panicError string
+
+func (e panicError) Error() string { panic(string(e)) }
+
+type panicStringer string
+
+func (s panicStringer) String() string { panic(string(s)) }
+
+type nilError struct{}
+
+func (*nilError) Error() string { panic("boom") }
+
+type nilValueError struct{}
+
+func (nilValueError) Error() string { return "" }
+
+type nilStringer struct{}
+
+func (*nilStringer) String() string { panic("boom") }
+
+type nilValueStringer struct{}
+
+func (nilValueStringer) String() string { return "" }
+
+// TestTextFormatterPanickingValue verifies panicking Error and Stringer
+// methods are recovered.
+//
+// regression test for https://github.com/sirupsen/logrus/issues/1580
+func TestTextFormatterPanickingValue(t *testing.T) {
+	var (
+		nilErr         *nilError
+		nilValueErr    *nilValueError
+		nilString      *nilStringer
+		nilValueString *nilValueStringer
+	)
+
+	tests := []struct {
+		doc   string
+		value any
+		want  string
+
+		skipTiny bool
+	}{
+		{
+			doc:   "error",
+			value: panicError("boom"),
+			want:  `level=info test="%!v(PANIC=Error method: boom)"` + "\n",
+		},
+		{
+			doc:   "stringer",
+			value: panicStringer("boom"),
+			want:  `level=info test="%!v(PANIC=String method: boom)"` + "\n",
+		},
+		{
+			doc:   "nil pointer-receiver error",
+			value: nilErr,
+			want:  `level=info test="<nil>"` + "\n",
+		},
+		{
+			doc:      "nil value-receiver error",
+			value:    nilValueErr,
+			want:     `level=info test="<nil>"` + "\n",
+			skipTiny: true,
+		},
+		{
+			doc:   "nil pointer-receiver stringer",
+			value: nilString,
+			want:  `level=info test="<nil>"` + "\n",
+		},
+		{
+			doc:      "nil value-receiver stringer",
+			value:    nilValueString,
+			want:     `level=info test="<nil>"` + "\n",
+			skipTiny: true,
+		},
+	}
+
+	formatter := &TextFormatter{
+		DisableColors:    true,
+		DisableTimestamp: true,
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			if tc.skipTiny && runtime.Compiler == "tinygo" {
+				t.Skip("TinyGo does not panic when invoking a value-receiver method through a nil pointer")
+			}
+			got, err := formatter.Format(&Entry{
+				Level: InfoLevel,
+				Data:  Fields{"test": tc.value},
+			})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, string(got))
+		})
+	}
+}
+
+// TestTextFormatterFieldValues verifies field value formatting,
+// including quoting, escaping, and precedence of quoting options.
+func TestTextFormatterFieldValues(t *testing.T) {
+	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+	tests := []struct {
+		doc   string
+		value any
+		want  string
+		raw   string
+	}{
+		{doc: "nil", value: nil, want: `"<nil>"`, raw: "<nil>"},
+		{doc: "empty", value: "", want: "", raw: ""},
+		{doc: "string", value: "abcd", want: "abcd", raw: "abcd"},
+		{doc: "version", value: "v1.0", want: "v1.0", raw: "v1.0"},
+		{doc: "digits", value: "1234567890", want: "1234567890", raw: "1234567890"},
+		{doc: "path", value: "/foobar", want: "/foobar", raw: "/foobar"},
+		{doc: "underscore", value: "foo_bar", want: "foo_bar", raw: "foo_bar"},
+		{doc: "at", value: "foo@bar", want: "foo@bar", raw: "foo@bar"},
+		{doc: "caret", value: "foobar^", want: "foobar^", raw: "foobar^"},
+		{doc: "safe punctuation", value: "+/-_^@f.oobar", want: "+/-_^@f.oobar", raw: "+/-_^@f.oobar"},
+		{doc: "newline", value: "foo\n\rbar", want: `"foo\n\rbar"`, raw: "foo\n\rbar"},
+		{doc: "dollar", value: "foobar$", want: `"foobar$"`, raw: "foobar$"},
+		{doc: "ampersand", value: "&foobar", want: `"&foobar"`, raw: "&foobar"},
+		{doc: "space", value: "x y", want: `"x y"`, raw: "x y"},
+		{doc: "comma", value: "x,y", want: `"x,y"`, raw: "x,y"},
+		{doc: "double quote", value: `ba"r`, want: `"ba\"r"`, raw: `ba"r`},
+		{doc: "single quote", value: "ba'r", want: `"ba'r"`, raw: "ba'r"},
+		{doc: "true", value: true, want: "true", raw: "true"},
+		{doc: "false", value: false, want: "false", raw: "false"},
+		{doc: "int", value: int(0), want: "0", raw: "0"},
+		{doc: "int8", value: int8(math.MinInt8), want: "-128", raw: "-128"},
+		{doc: "int16", value: int16(math.MinInt16), want: "-32768", raw: "-32768"},
+		{doc: "int32", value: int32(math.MinInt32), want: "-2147483648", raw: "-2147483648"},
+		{doc: "int64", value: int64(math.MinInt64), want: "-9223372036854775808", raw: "-9223372036854775808"},
+		{doc: "uint", value: uint(42), want: "42", raw: "42"},
+		{doc: "uint8", value: uint8(math.MaxUint8), want: "255", raw: "255"},
+		{doc: "uint16", value: uint16(math.MaxUint16), want: "65535", raw: "65535"},
+		{doc: "uint32", value: uint32(math.MaxUint32), want: "4294967295", raw: "4294967295"},
+		{doc: "uint64", value: uint64(math.MaxUint64), want: "18446744073709551615", raw: "18446744073709551615"},
+		{doc: "uintptr", value: uintptr(42), want: "42", raw: "42"},
+		{doc: "float32", value: float32(3.1415927), want: "3.1415927", raw: "3.1415927"},
+		{doc: "float64", value: float64(3.14), want: "3.14", raw: "3.14"},
+		{doc: "bytes", value: []byte("abcd"), want: "abcd", raw: "abcd"},
+		{doc: "bytes with space", value: []byte("x y"), want: `"x y"`, raw: "x y"},
+		{doc: "empty bytes", value: []byte{}, want: "", raw: ""},
+		{doc: "nil bytes", value: []byte(nil), want: "", raw: ""},
+		{doc: "error", value: errors.New("invalid"), want: "invalid", raw: "invalid"},
+		{doc: "error with space", value: errors.New("invalid argument"), want: `"invalid argument"`, raw: "invalid argument"},
+		{doc: "error with punctuation", value: errors.New("error: something went wrong"), want: `"error: something went wrong"`, raw: "error: something went wrong"},
+		{doc: "time", value: ts, want: strconv.Quote(ts.String()), raw: ts.String()},
+
+		// Generic fallbacks
+		{doc: "struct", value: struct{ Value int }{Value: 42}, want: `"{42}"`, raw: "{42}"},
+		{doc: "slice", value: []int{1, 2}, want: `"[1 2]"`, raw: "[1 2]"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			variants := []struct {
+				doc              string
+				forceQuote       bool
+				disableQuote     bool
+				quoteEmptyFields bool
+				want             string
+			}{
+				{
+					doc:  "default",
+					want: tc.want,
+				},
+				{
+					doc:              "quote empty",
+					quoteEmptyFields: true,
+					want:             tc.want,
+				},
+				{
+					doc:        "force quote",
+					forceQuote: true,
+					want:       strconv.Quote(tc.raw),
+				},
+				{
+					doc:          "force and disable quote",
+					forceQuote:   true,
+					disableQuote: true,
+					want:         strconv.Quote(tc.raw),
+				},
+				{
+					doc:          "disable quote",
+					disableQuote: true,
+					want:         tc.raw,
+				},
+			}
+
+			for _, variant := range variants {
+				t.Run(variant.doc, func(t *testing.T) {
+					f := &TextFormatter{
+						DisableColors:    true,
+						DisableTimestamp: true,
+						ForceQuote:       variant.forceQuote,
+						DisableQuote:     variant.disableQuote,
+						QuoteEmptyFields: variant.quoteEmptyFields,
+					}
+
+					want := variant.want
+					if variant.quoteEmptyFields && tc.raw == "" {
+						want = `""`
+					}
+
+					b, err := f.Format(&Entry{
+						Level: InfoLevel,
+						Data:  Fields{"test": tc.value},
+					})
+					require.NoError(t, err)
+
+					level := "info"
+					if variant.forceQuote {
+						level = `"info"`
+					}
+					assert.Equal(t, "level="+level+" test="+want+"\n", string(b))
+				})
+			}
+		})
+	}
+}
+
+type customFormattedValue struct{}
+
+func (customFormattedValue) Format(state fmt.State, verb rune) {
+	_, _ = fmt.Fprint(state, "custom format")
+}
+
+type customFormattedError struct{ customFormattedValue }
+
+func (customFormattedError) Error() string { return "error text" }
+
+type customFormattedStringer struct{ customFormattedValue }
+
+func (customFormattedStringer) String() string { return "string text" }
+
+func TestTextFormatterCustomFormatter(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value any
+	}{
+		{name: "formatter", value: customFormattedValue{}},
+		{name: "formatter and error", value: customFormattedError{}},
+		{name: "formatter and stringer", value: customFormattedStringer{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			logger := New()
+			logger.SetOutput(&buf)
+			logger.SetFormatter(&TextFormatter{DisableColors: true, DisableTimestamp: true})
+			logger.WithField("value", tc.value).Info("test")
+			assert.Equal(t, "level=info msg=test value=\"custom format\"\n", buf.String())
+		})
+	}
+}
+
+// TestTextFormatterQuotedValuesBufferCapacity verifies that quoting and escaping produce
+// identical output regardless of the available buffer capacity.
+func TestTextFormatterQuotedValuesBufferCapacity(t *testing.T) {
+	f := TextFormatter{DisableColors: true, DisableTimestamp: true}
+
+	for _, value := range []string{
+		"short value",
+		strings.Repeat("line\t\"\xff\n", 30),
+	} {
+		want := "level=info msg=" + strconv.Quote(value) + " detail=" + strconv.Quote(value) + "\n"
+
+		for _, size := range []int{0, 256, len(want)} {
+			for _, field := range []any{value, []byte(value), errors.New(value)} {
+				t.Run(fmt.Sprintf("%T/len=%d/cap=%d", field, len(value), size), func(t *testing.T) {
+					var buf bytes.Buffer
+					buf.Grow(size)
+
+					out, err := f.Format(&Entry{
+						Level:   InfoLevel,
+						Message: value,
+						Buffer:  &buf,
+						Data:    Fields{"detail": field},
+					})
+					require.NoError(t, err)
+					assert.Equal(t, want, string(out))
+				})
+			}
+		}
+	}
+}
+
+// TestTextFormatterLevelText verifies level truncation and padding
+// in colored output, including precedence of PadLevelText.
+func TestTextFormatterLevelText(t *testing.T) {
+	tests := []struct {
+		level     Level
+		truncated string
+		full      string
+		padded    string
+	}{
+		{level: PanicLevel, truncated: "PANI", full: "PANIC", padded: "PANIC  "},
+		{level: FatalLevel, truncated: "FATA", full: "FATAL", padded: "FATAL  "},
+		{level: ErrorLevel, truncated: "ERRO", full: "ERROR", padded: "ERROR  "},
+		{level: WarnLevel, truncated: "WARN", full: "WARNING", padded: "WARNING"},
+		{level: InfoLevel, truncated: "INFO", full: "INFO", padded: "INFO   "},
+		{level: DebugLevel, truncated: "DEBU", full: "DEBUG", padded: "DEBUG  "},
+		{level: TraceLevel, truncated: "TRAC", full: "TRACE", padded: "TRACE  "},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.level.String(), func(t *testing.T) {
+			variants := []struct {
+				doc                    string
+				disableLevelTruncation bool
+				padLevelText           bool
+				want                   string
+			}{
+				{
+					doc:  "default",
+					want: tc.truncated,
+				},
+				{
+					doc:                    "full",
+					disableLevelTruncation: true,
+					want:                   tc.full,
+				},
+				{
+					doc:          "padded",
+					padLevelText: true,
+					want:         tc.padded,
+				},
+				{
+					doc:                    "full and padded",
+					disableLevelTruncation: true,
+					padLevelText:           true,
+					want:                   tc.padded,
+				},
+			}
+
+			for _, variant := range variants {
+				t.Run(variant.doc, func(t *testing.T) {
+					f := &TextFormatter{
+						ForceColors:            true,
+						DisableTimestamp:       true,
+						DisableLevelTruncation: variant.disableLevelTruncation,
+						PadLevelText:           variant.padLevelText,
+					}
+
+					b, err := f.Format(&Entry{
+						Level:   tc.level,
+						Message: "test",
+					})
+					require.NoError(t, err)
+					// Include both ANSI sequence boundaries to verify the exact
+					// level text, including truncation and padding.
+					assert.Contains(t, string(b), "m"+variant.want+"\x1b[0m")
+				})
+			}
+		})
+	}
+}
+
+// TestTextFormatterNewlineBehavior verifies that colored formatting trims
+// exactly one trailing newline to avoid adding an extra newline, consistent
+// with the standard library log package.
+//
+// TODO(thaJeztah): consider escaping embedded newlines and other control characters to prevent malformed log records and log injection.
+func TestTextFormatterNewlineBehavior(t *testing.T) {
 	tf := &TextFormatter{ForceColors: true}
 
-	// Ensure a single new line is removed as per stdlib log
-	e := NewEntry(StandardLogger())
-	e.Message = "test message\n"
-	b, _ := tf.Format(e)
-	if bytes.Contains(b, []byte("test message\n")) {
-		t.Error("first newline at end of Entry.Message resulted in unexpected 2 newlines in output. Expected newline to be removed.")
-	}
+	for _, tc := range []struct {
+		doc     string
+		message string
+		want    string
+	}{
+		{doc: "no newline", message: "test message", want: "test message "},
+		{doc: "single newline", message: "test message\n", want: "test message "},
+		{doc: "double newline", message: "test message\n\n", want: "test message\n "},
+	} {
+		t.Run(tc.doc, func(t *testing.T) {
+			e := NewEntry(StandardLogger())
+			e.Message = tc.message
 
-	// Ensure a double new line is reduced to a single new line
-	e = NewEntry(StandardLogger())
-	e.Message = "test message\n\n"
-	b, _ = tf.Format(e)
-	if bytes.Contains(b, []byte("test message\n\n")) {
-		t.Error("Double newline at end of Entry.Message resulted in unexpected 2 newlines in output. Expected single newline")
+			b, err := tf.Format(e)
+			require.NoError(t, err)
+			assert.Contains(t, string(b), tc.want)
+			assert.Equal(t, tc.message, e.Message, "formatting must not modify the entry")
+		})
 	}
-	if !bytes.Contains(b, []byte("test message\n")) {
-		t.Error("Double newline at end of Entry.Message did not result in a single newline after formatting")
-	}
-}
-
-func TestTextFormatterFieldMap(t *testing.T) {
-	formatter := &TextFormatter{
-		DisableColors: true,
-		FieldMap: FieldMap{
-			FieldKeyMsg:   "message",
-			FieldKeyLevel: "somelevel",
-			FieldKeyTime:  "timeywimey",
-		},
-	}
-
-	entry := &Entry{
-		Message: "oh hi",
-		Level:   WarnLevel,
-		Time:    time.Date(1981, time.February, 24, 4, 28, 3, 100, time.UTC),
-		Data: Fields{
-			"field1":     "f1",
-			"message":    "messagefield",
-			"somelevel":  "levelfield",
-			"timeywimey": "timeywimeyfield",
-		},
-	}
-
-	b, err := formatter.Format(entry)
-	if err != nil {
-		t.Fatal("Unable to format entry: ", err)
-	}
-
-	assert.Equal(t,
-		`timeywimey="1981-02-24T04:28:03Z" `+
-			`somelevel=warning `+
-			`message="oh hi" `+
-			`field1=f1 `+
-			`fields.message=messagefield `+
-			`fields.somelevel=levelfield `+
-			`fields.timeywimey=timeywimeyfield`+"\n",
-		string(b),
-		"Formatted output doesn't respect FieldMap")
 }
 
 func TestTextFormatterIsColored(t *testing.T) {
@@ -539,43 +1135,103 @@ func unsetEnv(t *testing.T, env string) {
 	}
 }
 
-func TestCustomSorting(t *testing.T) {
-	formatter := &TextFormatter{
-		DisableColors: true,
-		SortingFunc: func(keys []string) {
-			sort.Slice(keys, func(i, j int) bool {
-				if keys[j] == "prefix" {
-					return false
-				}
-				if keys[i] == "prefix" {
-					return true
-				}
-				return strings.Compare(keys[i], keys[j]) == -1
-			})
-		},
-	}
+// TestTextFormatterSorting verifies default and custom field ordering
+// in plain and colored output, and that DisableSorting takes precedence
+// over SortingFunc.
+func TestTextFormatterSorting(t *testing.T) {
+	for _, colored := range []bool{false, true} {
+		t.Run(fmt.Sprintf("colored=%t", colored), func(t *testing.T) {
+			tests := []struct {
+				doc            string
+				customSorting  bool
+				disableSorting bool
+				wantKeys       []string
+			}{
+				{
+					doc:      "default",
+					wantKeys: []string{"a", "b", "c"},
+				},
+				{
+					doc:           "custom",
+					customSorting: true,
+					wantKeys:      []string{"c", "b", "a"},
+				},
+				{
+					doc:            "disabled",
+					customSorting:  true,
+					disableSorting: true,
+				},
+			}
 
-	entry := &Entry{
-		Message: "Testing custom sort function",
-		Time:    time.Now(),
-		Level:   InfoLevel,
-		Data: Fields{
-			"test":      "testvalue",
-			"prefix":    "the application prefix",
-			"blablabla": "blablabla",
-		},
+			for _, tc := range tests {
+				t.Run(tc.doc, func(t *testing.T) {
+					f := &TextFormatter{
+						ForceColors:      colored,
+						DisableColors:    !colored,
+						DisableTimestamp: true,
+						DisableSorting:   tc.disableSorting,
+					}
+
+					var sortCalled bool
+					if tc.customSorting {
+						f.SortingFunc = func(keys []string) {
+							sortCalled = true
+							if colored {
+								assert.ElementsMatch(t, []string{"a", "b", "c"}, keys)
+							} else {
+								assert.ElementsMatch(t, []string{"level", "msg", "a", "b", "c"}, keys)
+							}
+							slices.SortFunc(keys, func(a, b string) int {
+								return cmp.Compare(b, a)
+							})
+						}
+					}
+
+					b, err := f.Format(&Entry{
+						Level:   InfoLevel,
+						Message: "test",
+						Data:    Fields{"a": 1, "b": 2, "c": 3},
+					})
+					require.NoError(t, err)
+					assert.Equal(t, tc.customSorting && !tc.disableSorting, sortCalled)
+
+					out := string(b)
+					if colored {
+						out = strings.NewReplacer(
+							"\x1b[36m", "",
+							"\x1b[0m", "",
+						).Replace(out)
+					}
+
+					var keys []string
+					for _, field := range strings.Fields(out) {
+						key, _, ok := strings.Cut(field, "=")
+						if ok && key != "level" && key != "msg" {
+							keys = append(keys, key)
+						}
+					}
+
+					if tc.disableSorting {
+						// Map iteration order is unspecified.
+						assert.ElementsMatch(t, []string{"a", "b", "c"}, keys)
+					} else {
+						assert.Equal(t, tc.wantKeys, keys)
+						if !colored && tc.customSorting {
+							assert.Equal(t, "msg=test level=info c=3 b=2 a=1\n", string(b))
+						}
+					}
+				})
+			}
+		})
 	}
-	b, err := formatter.Format(entry)
-	require.NoError(t, err)
-	require.True(t, strings.HasPrefix(string(b), "prefix="), "format output is %q", string(b))
 }
 
-// TestCustomSorting_FirstFormat tests that color and terminal settings
+// TestTextFormatterCustomSorting_FirstFormat tests that color and terminal settings
 // are performed on the first message, and the message is properly
 // formatted with default (fixedKeys) fields excluded.
 //
 // regression test for https://github.com/sirupsen/logrus/issues/1298
-func TestCustomSorting_FirstFormat(t *testing.T) {
+func TestTextFormatterCustomSorting_FirstFormat(t *testing.T) {
 	if !checkIfTerminal(os.Stderr) {
 		t.Skip("test requires a TTY")
 	}
@@ -621,259 +1277,4 @@ func TestCustomSorting_FirstFormat(t *testing.T) {
 			assert.Contains(t, string(out), "colored messages are pretty")
 		})
 	}
-}
-
-func TestTextEntryFieldValueError(t *testing.T) {
-	t.Run("good value", func(t *testing.T) {
-		var buf bytes.Buffer
-		l := New()
-		l.SetOutput(&buf)
-		l.SetFormatter(&TextFormatter{DisableTimestamp: true, DisableColors: true})
-
-		l.WithField("ok", "ok").Info("test")
-
-		out := buf.String()
-		if field := FieldKeyLogrusError + "="; strings.Contains(out, field) {
-			t.Errorf(`Unexpected "logrus_error" field in log entry: %v`, out)
-		}
-		if field := `ok=ok`; !strings.Contains(out, field) {
-			t.Errorf(`Expected log entry to contain "ok=ok": %v`, out)
-		}
-	})
-
-	// If we dropped an unsupported field, the FieldKeyLogrusError should
-	// contain a message that we did.
-	t.Run("bad and good value", func(t *testing.T) {
-		var buf bytes.Buffer
-		l := New()
-		l.SetOutput(&buf)
-		l.SetFormatter(&TextFormatter{DisableTimestamp: true, DisableColors: true})
-
-		l.WithField("func", func() {}).WithField("ok", "ok").Info("test")
-
-		out := buf.String()
-		if field := FieldKeyLogrusError + "="; !strings.Contains(out, field) {
-			t.Errorf(`Expected log entry to contain a "logrus_error" field: %v`, out)
-		}
-		if field := `func=`; strings.Contains(out, field) {
-			t.Errorf(`Expected "func" field to be removed from log entry: %v`, out)
-		}
-		if field := `ok=ok`; !strings.Contains(out, field) {
-			t.Errorf(`Expected log entry to contain "ok=ok": %v`, out)
-		}
-	})
-
-	t.Run("colored bad value", func(t *testing.T) {
-		var buf bytes.Buffer
-		l := New()
-		l.SetOutput(&buf)
-		l.SetFormatter(&TextFormatter{DisableTimestamp: true, ForceColors: true})
-
-		l.WithField("fn", func() {}).Info("test")
-
-		assert.Contains(t, buf.String(), colorize(InfoLevel, FieldKeyLogrusError)+`="skipping unsupported field \"fn\""`)
-		assert.NotContains(t, buf.String(), colorize(InfoLevel, "fn")+"=")
-	})
-
-	t.Run("colored error with a conflicting field", func(t *testing.T) {
-		var buf bytes.Buffer
-		var sorted []string
-		l := New()
-		l.SetOutput(&buf)
-		l.SetFormatter(&TextFormatter{
-			DisableTimestamp: true,
-			ForceColors:      true,
-			FieldMap:         FieldMap{FieldKeyLogrusError: "diagnostic"},
-			SortingFunc:      func(keys []string) { sorted = keys },
-		})
-
-		l.WithField("diagnostic", "user").WithField("fn", func() {}).Warn("test")
-
-		assert.Equal(t, []string{"fields.diagnostic"}, sorted)
-		assert.Contains(t, buf.String(), colorize(WarnLevel, "diagnostic")+`="skipping unsupported field \"fn\""`)
-		assert.Contains(t, buf.String(), colorize(WarnLevel, "fields.diagnostic")+"=user")
-	})
-
-	// This is testing the current behavior; error is preserved, even if an
-	// unsupported value was dropped and replaced with a supported value for
-	// the same field.
-	t.Run("replace bad value", func(t *testing.T) {
-		var buf bytes.Buffer
-		l := New()
-		l.SetOutput(&buf)
-		l.SetFormatter(&TextFormatter{DisableTimestamp: true, DisableColors: true})
-
-		l.WithField("func", func() {}).WithField("ok", "ok").WithField("func", "not-a-func").Info("test")
-
-		out := buf.String()
-		if field := FieldKeyLogrusError + "="; !strings.Contains(out, field) {
-			t.Errorf(`Expected log entry to contain a "logrus_error" field: %v`, out)
-		}
-		if field := `func=not-a-func`; !strings.Contains(out, field) {
-			t.Errorf(`Expected log entry to contain "func=not-a-func": %v`, out)
-		}
-		if field := `ok=ok`; !strings.Contains(out, field) {
-			t.Errorf(`Expected log entry to contain "ok=ok": %v`, out)
-		}
-	})
-}
-
-type panicError string
-
-func (e panicError) Error() string { panic(string(e)) }
-
-type panicStringer string
-
-func (s panicStringer) String() string { panic(string(s)) }
-
-type nilError struct{}
-
-func (*nilError) Error() string { panic("boom") }
-
-type nilValueError struct{}
-
-func (nilValueError) Error() string { return "" }
-
-type nilStringer struct{}
-
-func (*nilStringer) String() string { panic("boom") }
-
-type nilValueStringer struct{}
-
-func (nilValueStringer) String() string { return "" }
-
-// TestTextFormatterPanickingValue verifies panicking Error and Stringer
-// methods are recovered.
-//
-// regression test for https://github.com/sirupsen/logrus/issues/1580
-func TestTextFormatterPanickingValue(t *testing.T) {
-	var (
-		nilErr         *nilError
-		nilValueErr    *nilValueError
-		nilString      *nilStringer
-		nilValueString *nilValueStringer
-	)
-
-	tests := []struct {
-		doc   string
-		value any
-		want  string
-
-		skipTiny bool
-	}{
-		{
-			doc:   "error",
-			value: panicError("boom"),
-			want:  `level=info test="%!v(PANIC=Error method: boom)"` + "\n",
-		},
-		{
-			doc:   "stringer",
-			value: panicStringer("boom"),
-			want:  `level=info test="%!v(PANIC=String method: boom)"` + "\n",
-		},
-		{
-			doc:   "nil pointer-receiver error",
-			value: nilErr,
-			want:  `level=info test="<nil>"` + "\n",
-		},
-		{
-			doc:      "nil value-receiver error",
-			value:    nilValueErr,
-			want:     `level=info test="<nil>"` + "\n",
-			skipTiny: true,
-		},
-		{
-			doc:   "nil pointer-receiver stringer",
-			value: nilString,
-			want:  `level=info test="<nil>"` + "\n",
-		},
-		{
-			doc:      "nil value-receiver stringer",
-			value:    nilValueString,
-			want:     `level=info test="<nil>"` + "\n",
-			skipTiny: true,
-		},
-	}
-
-	formatter := &TextFormatter{
-		DisableColors:    true,
-		DisableTimestamp: true,
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.doc, func(t *testing.T) {
-			if tc.skipTiny && runtime.Compiler == "tinygo" {
-				t.Skip("TinyGo does not panic when invoking a value-receiver method through a nil pointer")
-			}
-			got, err := formatter.Format(&Entry{
-				Level: InfoLevel,
-				Data:  Fields{"test": tc.value},
-			})
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, string(got))
-		})
-	}
-}
-
-// A user field that clashes with a reserved key is renamed to "fields.<key>", so
-// that the reserved key emitted by the formatter is never shadowed. That holds
-// for "time", "msg", "level" and "logrus_error"; "func" and "file" must behave
-// the same way when the caller is reported, otherwise the reserved key is
-// emitted twice.
-func TestTextFormatterCallerFieldClash(t *testing.T) {
-	newEntry := func(data Fields) *Entry {
-		return &Entry{
-			Logger:  New(),
-			Message: "hello",
-			Level:   InfoLevel,
-			Caller:  &runtime.Frame{Function: "pkg.Fn", File: "f.go", Line: 10},
-			Data:    data,
-		}
-	}
-
-	t.Run("reserved func and file keys are not emitted twice", func(t *testing.T) {
-		f := &TextFormatter{DisableTimestamp: true, DisableColors: true}
-
-		b, err := f.Format(newEntry(Fields{"func": "userfunc", "file": "userfile"}))
-		require.NoError(t, err)
-
-		assert.Equal(t,
-			`level=info msg=hello func=pkg.Fn file="f.go:10" fields.file=userfile fields.func=userfunc`+"\n",
-			string(b),
-			"clashing func/file fields must be moved to fields.func/fields.file, not duplicated")
-	})
-
-	t.Run("clashing FieldMap keys are not emitted twice", func(t *testing.T) {
-		f := &TextFormatter{
-			DisableTimestamp: true,
-			DisableColors:    true,
-			FieldMap:         FieldMap{FieldKeyFunc: "@caller", FieldKeyFile: "@location"},
-		}
-
-		b, err := f.Format(newEntry(Fields{"@caller": "userfunc", "@location": "userfile"}))
-		require.NoError(t, err)
-
-		assert.Equal(t,
-			`level=info msg=hello @caller=pkg.Fn @location="f.go:10" fields.@caller=userfunc fields.@location=userfile`+"\n",
-			string(b),
-			"clashing FieldMap keys must be moved to fields.*, not duplicated")
-	})
-
-	// CallerPrettyfier documents that returning an empty string removes the
-	// corresponding key. A clashing user field must not resurrect it.
-	t.Run("caller prettyfier can still remove the keys", func(t *testing.T) {
-		f := &TextFormatter{
-			DisableTimestamp: true,
-			DisableColors:    true,
-			CallerPrettyfier: func(*runtime.Frame) (string, string) { return "", "" },
-		}
-
-		b, err := f.Format(newEntry(Fields{"func": "userfunc", "file": "userfile"}))
-		require.NoError(t, err)
-
-		assert.Equal(t,
-			`level=info msg=hello fields.file=userfile fields.func=userfunc`+"\n",
-			string(b),
-			"keys removed by CallerPrettyfier must not be emitted with empty values")
-	})
 }

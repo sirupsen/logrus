@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -22,7 +23,7 @@ import (
 func skipIfCallerUnsupported(t *testing.T) {
 	t.Helper()
 	if runtime.Compiler == "tinygo" {
-		// TinyGo currently (v0.44.0) doesn't support `runtime.Caller`;
+		// TinyGo currently (v0.45.0) doesn't support `runtime.Caller`;
 		// https://tinygo.org/docs/reference/lang-support/stdlib/#logslog
 		t.Skip("TinyGo does not support runtime.Caller")
 	}
@@ -159,90 +160,6 @@ func TestReportCallerHelperViaPointer(t *testing.T) {
 	assert.Regexp(t, "github.com/.*/logrus_test.logSomething", fields["func"])
 }
 
-func TestPrint(t *testing.T) {
-	LogAndAssertJSON(t, func(log *Logger) {
-		log.Print("test")
-	}, func(fields Fields) {
-		assert.Equal(t, "test", fields["msg"])
-		assert.Equal(t, "info", fields["level"])
-	})
-}
-
-func TestInfo(t *testing.T) {
-	LogAndAssertJSON(t, func(log *Logger) {
-		log.Info("test")
-	}, func(fields Fields) {
-		assert.Equal(t, "test", fields["msg"])
-		assert.Equal(t, "info", fields["level"])
-	})
-}
-
-func TestWarn(t *testing.T) {
-	LogAndAssertJSON(t, func(log *Logger) {
-		log.Warn("test")
-	}, func(fields Fields) {
-		assert.Equal(t, "test", fields["msg"])
-		assert.Equal(t, "warning", fields["level"])
-	})
-}
-
-func TestLog(t *testing.T) {
-	LogAndAssertJSON(t, func(log *Logger) {
-		log.Log(WarnLevel, "test")
-	}, func(fields Fields) {
-		assert.Equal(t, "test", fields["msg"])
-		assert.Equal(t, "warning", fields["level"])
-	})
-}
-
-func TestInfolnShouldAddSpacesBetweenStrings(t *testing.T) {
-	LogAndAssertJSON(t, func(log *Logger) {
-		log.Infoln("test", "test")
-	}, func(fields Fields) {
-		assert.Equal(t, "test test", fields["msg"])
-	})
-}
-
-func TestInfolnShouldAddSpacesBetweenStringAndNonstring(t *testing.T) {
-	LogAndAssertJSON(t, func(log *Logger) {
-		log.Infoln("test", 10)
-	}, func(fields Fields) {
-		assert.Equal(t, "test 10", fields["msg"])
-	})
-}
-
-func TestInfolnShouldAddSpacesBetweenTwoNonStrings(t *testing.T) {
-	LogAndAssertJSON(t, func(log *Logger) {
-		log.Infoln(10, 10)
-	}, func(fields Fields) {
-		assert.Equal(t, "10 10", fields["msg"])
-	})
-}
-
-func TestInfoShouldAddSpacesBetweenTwoNonStrings(t *testing.T) {
-	LogAndAssertJSON(t, func(log *Logger) {
-		log.Infoln(10, 10)
-	}, func(fields Fields) {
-		assert.Equal(t, "10 10", fields["msg"])
-	})
-}
-
-func TestInfoShouldNotAddSpacesBetweenStringAndNonstring(t *testing.T) {
-	LogAndAssertJSON(t, func(log *Logger) {
-		log.Info("test", 10)
-	}, func(fields Fields) {
-		assert.Equal(t, "test10", fields["msg"])
-	})
-}
-
-func TestInfoShouldNotAddSpacesBetweenStrings(t *testing.T) {
-	LogAndAssertJSON(t, func(log *Logger) {
-		log.Info("test", "test")
-	}, func(fields Fields) {
-		assert.Equal(t, "testtest", fields["msg"])
-	})
-}
-
 func TestWithFieldsShouldAllowAssignments(t *testing.T) {
 	var buffer bytes.Buffer
 	var fields Fields
@@ -273,40 +190,6 @@ func TestWithFieldsShouldAllowAssignments(t *testing.T) {
 	assert.Equal(t, "value1", fields["key1"])
 }
 
-func TestUserSuppliedFieldDoesNotOverwriteDefaults(t *testing.T) {
-	LogAndAssertJSON(t, func(log *Logger) {
-		log.WithField("msg", "hello").Info("test")
-	}, func(fields Fields) {
-		assert.Equal(t, "test", fields["msg"])
-	})
-}
-
-func TestUserSuppliedMsgFieldHasPrefix(t *testing.T) {
-	LogAndAssertJSON(t, func(log *Logger) {
-		log.WithField("msg", "hello").Info("test")
-	}, func(fields Fields) {
-		assert.Equal(t, "test", fields["msg"])
-		assert.Equal(t, "hello", fields["fields.msg"])
-	})
-}
-
-func TestUserSuppliedTimeFieldHasPrefix(t *testing.T) {
-	LogAndAssertJSON(t, func(log *Logger) {
-		log.WithField("time", "hello").Info("test")
-	}, func(fields Fields) {
-		assert.Equal(t, "hello", fields["fields.time"])
-	})
-}
-
-func TestUserSuppliedLevelFieldHasPrefix(t *testing.T) {
-	LogAndAssertJSON(t, func(log *Logger) {
-		log.WithField("level", 1).Info("test")
-	}, func(fields Fields) {
-		assert.Equal(t, "info", fields["level"])
-		assert.InDelta(t, 1.0, fields["fields.level"], 0.0001) // JSON has floats only
-	})
-}
-
 func TestDefaultFieldsAreNotPrefixed(t *testing.T) {
 	LogAndAssertText(t, func(log *Logger) {
 		ll := log.WithField("herp", "derp")
@@ -318,38 +201,6 @@ func TestDefaultFieldsAreNotPrefixed(t *testing.T) {
 				t.Fatalf("should not have prefixed %q: %v", fieldName, fields)
 			}
 		}
-	})
-}
-
-func TestWithTimeShouldOverrideTime(t *testing.T) {
-	now := time.Now().Add(24 * time.Hour)
-
-	LogAndAssertJSON(t, func(log *Logger) {
-		log.WithTime(now).Info("foobar")
-	}, func(fields Fields) {
-		assert.Equal(t, fields["time"], now.Format(time.RFC3339))
-	})
-}
-
-func TestWithTimeShouldNotOverrideFields(t *testing.T) {
-	now := time.Now().Add(24 * time.Hour)
-
-	LogAndAssertJSON(t, func(log *Logger) {
-		log.WithField("herp", "derp").WithTime(now).Info("blah")
-	}, func(fields Fields) {
-		assert.Equal(t, now.Format(time.RFC3339), fields["time"])
-		assert.Equal(t, "derp", fields["herp"])
-	})
-}
-
-func TestWithFieldShouldNotOverrideTime(t *testing.T) {
-	now := time.Now().Add(24 * time.Hour)
-
-	LogAndAssertJSON(t, func(log *Logger) {
-		log.WithTime(now).WithField("herp", "derp").Info("blah")
-	}, func(fields Fields) {
-		assert.Equal(t, now.Format(time.RFC3339), fields["time"])
-		assert.Equal(t, "derp", fields["herp"])
 	})
 }
 
@@ -504,103 +355,22 @@ func TestCallerReportingOverhead(t *testing.T) {
 		iterations, maxDelta.Seconds(), elapsedReporting)
 }
 
-func TestConvertLevelToString(t *testing.T) {
-	assert.Equal(t, "trace", TraceLevel.String())
-	assert.Equal(t, "debug", DebugLevel.String())
-	assert.Equal(t, "info", InfoLevel.String())
-	assert.Equal(t, "warning", WarnLevel.String())
-	assert.Equal(t, "error", ErrorLevel.String())
-	assert.Equal(t, "fatal", FatalLevel.String())
-	assert.Equal(t, "panic", PanicLevel.String())
-}
-
-func TestParseLevel(t *testing.T) {
-	l, err := ParseLevel("panic")
-	require.NoError(t, err)
-	assert.Equal(t, PanicLevel, l)
-
-	l, err = ParseLevel("PANIC")
-	require.NoError(t, err)
-	assert.Equal(t, PanicLevel, l)
-
-	l, err = ParseLevel("fatal")
-	require.NoError(t, err)
-	assert.Equal(t, FatalLevel, l)
-
-	l, err = ParseLevel("FATAL")
-	require.NoError(t, err)
-	assert.Equal(t, FatalLevel, l)
-
-	l, err = ParseLevel("error")
-	require.NoError(t, err)
-	assert.Equal(t, ErrorLevel, l)
-
-	l, err = ParseLevel("ERROR")
-	require.NoError(t, err)
-	assert.Equal(t, ErrorLevel, l)
-
-	l, err = ParseLevel("warn")
-	require.NoError(t, err)
-	assert.Equal(t, WarnLevel, l)
-
-	l, err = ParseLevel("WARN")
-	require.NoError(t, err)
-	assert.Equal(t, WarnLevel, l)
-
-	l, err = ParseLevel("warning")
-	require.NoError(t, err)
-	assert.Equal(t, WarnLevel, l)
-
-	l, err = ParseLevel("WARNING")
-	require.NoError(t, err)
-	assert.Equal(t, WarnLevel, l)
-
-	l, err = ParseLevel("info")
-	require.NoError(t, err)
-	assert.Equal(t, InfoLevel, l)
-
-	l, err = ParseLevel("INFO")
-	require.NoError(t, err)
-	assert.Equal(t, InfoLevel, l)
-
-	l, err = ParseLevel("debug")
-	require.NoError(t, err)
-	assert.Equal(t, DebugLevel, l)
-
-	l, err = ParseLevel("DEBUG")
-	require.NoError(t, err)
-	assert.Equal(t, DebugLevel, l)
-
-	l, err = ParseLevel("trace")
-	require.NoError(t, err)
-	assert.Equal(t, TraceLevel, l)
-
-	l, err = ParseLevel("TRACE")
-	require.NoError(t, err)
-	assert.Equal(t, TraceLevel, l)
-
-	_, err = ParseLevel("invalid")
-	assert.Equal(t, "not a valid logrus Level: \"invalid\"", err.Error())
-}
-
-func TestLevelString(t *testing.T) {
-	var loggerlevel Level = 32000
-
-	_ = loggerlevel.String()
-}
-
+// TestGetSetLevelRace verifies that concurrent calls to GetLevel
+// and SetLevel are safe.
 func TestGetSetLevelRace(t *testing.T) {
-	wg := sync.WaitGroup{}
+	logger := New()
+
+	var wg sync.WaitGroup
 	for i := range 100 {
 		wg.Add(1)
-		go func(i int) {
+		go func() {
 			defer wg.Done()
 			if i%2 == 0 {
-				SetLevel(InfoLevel)
+				logger.SetLevel(InfoLevel)
 			} else {
-				GetLevel()
+				logger.GetLevel()
 			}
-		}(i)
+		}()
 	}
 	wg.Wait()
 }
@@ -621,60 +391,8 @@ func TestLoggingRace(t *testing.T) {
 	wg.Wait()
 }
 
-func TestLoggingRaceWithHooksOnEntry(t *testing.T) {
-	logger := New()
-	logger.SetOutput(io.Discard)
-	hook := new(ModifyHook)
-	logger.AddHook(hook)
-	entry := logger.WithField("context", "clue")
-
-	var (
-		wg    sync.WaitGroup
-		mtx   sync.Mutex
-		start bool
-	)
-
-	cond := sync.NewCond(&mtx)
-
-	wg.Add(100)
-
-	for range 50 {
-		go func() {
-			cond.L.Lock()
-			for !start {
-				cond.Wait()
-			}
-			cond.L.Unlock()
-			for range 100 {
-				entry.Info("info")
-			}
-			wg.Done()
-		}()
-	}
-
-	for range 50 {
-		go func() {
-			cond.L.Lock()
-			for !start {
-				cond.Wait()
-			}
-			cond.L.Unlock()
-			for range 100 {
-				entry.WithField("another field", "with some data").Info("info")
-			}
-			wg.Done()
-		}()
-	}
-
-	cond.L.Lock()
-	start = true
-	cond.L.Unlock()
-	cond.Broadcast()
-	wg.Wait()
-}
-
 func TestReplaceHooks(t *testing.T) {
-	old, cur := &TestHook{}, &TestHook{}
+	old, cur := new(test.Hook), new(test.Hook)
 
 	logger := New()
 	logger.SetOutput(io.Discard)
@@ -686,120 +404,14 @@ func TestReplaceHooks(t *testing.T) {
 
 	logger.Info("test")
 
-	assert.False(t, old.Fired)
-	assert.True(t, cur.Fired)
+	assert.Empty(t, old.AllEntries())
+	assert.Len(t, cur.AllEntries(), 1)
 
 	logger.ReplaceHooks(replaced)
 	logger.Info("test")
-	assert.True(t, old.Fired)
-}
 
-// Implements io.Writer using channels for synchronization, so we can wait on
-// the Entry.Writer goroutine to write in a non-racey way. This does assume that
-// there is a single call to Logger.Out for each message.
-type channelWriter chan []byte
-
-func (cw channelWriter) Write(p []byte) (int, error) {
-	cw <- p
-	return len(p), nil
-}
-
-func TestEntryWriter(t *testing.T) {
-	cw := channelWriter(make(chan []byte, 1))
-	log := New()
-	log.Out = cw
-	log.Formatter = new(JSONFormatter)
-	_, err := log.WithField("foo", "bar").WriterLevel(WarnLevel).Write([]byte("hello\n"))
-	if err != nil {
-		t.Error("unexpected error", err)
-	}
-
-	bs := <-cw
-	var fields Fields
-	err = json.Unmarshal(bs, &fields)
-	require.NoError(t, err)
-	assert.Equal(t, "bar", fields["foo"])
-	assert.Equal(t, "warning", fields["level"])
-}
-
-func TestLogLevelEnabled(t *testing.T) {
-	log := New()
-	log.SetLevel(PanicLevel)
-	assert.True(t, log.IsLevelEnabled(PanicLevel))
-	assert.False(t, log.IsLevelEnabled(FatalLevel))
-	assert.False(t, log.IsLevelEnabled(ErrorLevel))
-	assert.False(t, log.IsLevelEnabled(WarnLevel))
-	assert.False(t, log.IsLevelEnabled(InfoLevel))
-	assert.False(t, log.IsLevelEnabled(DebugLevel))
-	assert.False(t, log.IsLevelEnabled(TraceLevel))
-
-	log.SetLevel(FatalLevel)
-	assert.True(t, log.IsLevelEnabled(PanicLevel))
-	assert.True(t, log.IsLevelEnabled(FatalLevel))
-	assert.False(t, log.IsLevelEnabled(ErrorLevel))
-	assert.False(t, log.IsLevelEnabled(WarnLevel))
-	assert.False(t, log.IsLevelEnabled(InfoLevel))
-	assert.False(t, log.IsLevelEnabled(DebugLevel))
-	assert.False(t, log.IsLevelEnabled(TraceLevel))
-
-	log.SetLevel(ErrorLevel)
-	assert.True(t, log.IsLevelEnabled(PanicLevel))
-	assert.True(t, log.IsLevelEnabled(FatalLevel))
-	assert.True(t, log.IsLevelEnabled(ErrorLevel))
-	assert.False(t, log.IsLevelEnabled(WarnLevel))
-	assert.False(t, log.IsLevelEnabled(InfoLevel))
-	assert.False(t, log.IsLevelEnabled(DebugLevel))
-	assert.False(t, log.IsLevelEnabled(TraceLevel))
-
-	log.SetLevel(WarnLevel)
-	assert.True(t, log.IsLevelEnabled(PanicLevel))
-	assert.True(t, log.IsLevelEnabled(FatalLevel))
-	assert.True(t, log.IsLevelEnabled(ErrorLevel))
-	assert.True(t, log.IsLevelEnabled(WarnLevel))
-	assert.False(t, log.IsLevelEnabled(InfoLevel))
-	assert.False(t, log.IsLevelEnabled(DebugLevel))
-	assert.False(t, log.IsLevelEnabled(TraceLevel))
-
-	log.SetLevel(InfoLevel)
-	assert.True(t, log.IsLevelEnabled(PanicLevel))
-	assert.True(t, log.IsLevelEnabled(FatalLevel))
-	assert.True(t, log.IsLevelEnabled(ErrorLevel))
-	assert.True(t, log.IsLevelEnabled(WarnLevel))
-	assert.True(t, log.IsLevelEnabled(InfoLevel))
-	assert.False(t, log.IsLevelEnabled(DebugLevel))
-	assert.False(t, log.IsLevelEnabled(TraceLevel))
-
-	log.SetLevel(DebugLevel)
-	assert.True(t, log.IsLevelEnabled(PanicLevel))
-	assert.True(t, log.IsLevelEnabled(FatalLevel))
-	assert.True(t, log.IsLevelEnabled(ErrorLevel))
-	assert.True(t, log.IsLevelEnabled(WarnLevel))
-	assert.True(t, log.IsLevelEnabled(InfoLevel))
-	assert.True(t, log.IsLevelEnabled(DebugLevel))
-	assert.False(t, log.IsLevelEnabled(TraceLevel))
-
-	log.SetLevel(TraceLevel)
-	assert.True(t, log.IsLevelEnabled(PanicLevel))
-	assert.True(t, log.IsLevelEnabled(FatalLevel))
-	assert.True(t, log.IsLevelEnabled(ErrorLevel))
-	assert.True(t, log.IsLevelEnabled(WarnLevel))
-	assert.True(t, log.IsLevelEnabled(InfoLevel))
-	assert.True(t, log.IsLevelEnabled(DebugLevel))
-	assert.True(t, log.IsLevelEnabled(TraceLevel))
-}
-
-func TestReportCallerOnTextFormatter(t *testing.T) {
-	skipIfCallerUnsupported(t)
-	l := New()
-	l.SetOutput(io.Discard)
-
-	l.Formatter.(*TextFormatter).ForceColors = true
-	l.Formatter.(*TextFormatter).DisableColors = false
-	l.WithFields(Fields{"func": "func", "file": "file"}).Info("test")
-
-	l.Formatter.(*TextFormatter).ForceColors = false
-	l.Formatter.(*TextFormatter).DisableColors = true
-	l.WithFields(Fields{"func": "func", "file": "file"}).Info("test")
+	assert.Len(t, old.AllEntries(), 1)
+	assert.Len(t, cur.AllEntries(), 1)
 }
 
 func TestSetReportCallerRace(t *testing.T) {

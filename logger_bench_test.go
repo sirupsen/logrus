@@ -1,11 +1,9 @@
-// TinyGo doesn't implement b.SetParallelism.
-//go:build !tinygo
-
 package logrus_test
 
 import (
 	"io"
 	"os"
+	"runtime"
 	"testing"
 
 	"github.com/sirupsen/logrus"
@@ -30,6 +28,9 @@ func BenchmarkDummyLoggerNoLock(b *testing.B) {
 }
 
 func doLoggerBenchmark(b *testing.B, out *os.File, formatter logrus.Formatter, fields logrus.Fields) {
+	if runtime.Compiler == "tinygo" {
+		b.Skip("TinyGo's testing.B.RunParallel is a no-op")
+	}
 	logger := logrus.Logger{
 		Out:       out,
 		Level:     logrus.InfoLevel,
@@ -45,6 +46,9 @@ func doLoggerBenchmark(b *testing.B, out *os.File, formatter logrus.Formatter, f
 }
 
 func doLoggerBenchmarkNoLock(b *testing.B, out *os.File, formatter logrus.Formatter, fields logrus.Fields) {
+	if runtime.Compiler == "tinygo" {
+		b.Skip("TinyGo's testing.B.RunParallel is a no-op")
+	}
 	logger := logrus.Logger{
 		Out:       out,
 		Level:     logrus.InfoLevel,
@@ -64,7 +68,7 @@ func BenchmarkLoggerLog(b *testing.B) {
 	logger := logrus.New()
 	logger.SetFormatter(nopFormatter{})
 	logger.SetLevel(logrus.InfoLevel)
-	logger.SetOutput(io.Discard)
+	logger.SetOutput(discardWriter{io.Discard})
 
 	b.Run("disabled_level", func(b *testing.B) {
 		b.ReportAllocs()
@@ -98,13 +102,16 @@ func BenchmarkLoggerTextFormatter(b *testing.B) {
 }
 
 func doLoggerBenchmarkWithFormatter(b *testing.B, f logrus.Formatter) {
+	if runtime.Compiler == "tinygo" {
+		b.Skip("TinyGo's testing.B.RunParallel is a no-op")
+	}
 	b.SetParallelism(100)
-	log := logrus.New()
-	log.Formatter = f
-	log.Out = io.Discard
+	logger := logrus.New()
+	logger.SetFormatter(f)
+	logger.SetOutput(discardWriter{io.Discard})
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
-			log.
+			logger.
 				WithField("foo1", "bar1").
 				WithField("foo2", "bar2").
 				Info("this is a dummy log")
