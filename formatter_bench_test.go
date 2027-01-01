@@ -244,9 +244,9 @@ func BenchmarkFormatter(b *testing.B) {
 	}
 }
 
-// BenchmarkQuotedTextFormatter measures quoting overhead for messages
+// BenchmarkFormatter_TextQuoting measures quoting overhead for messages
 // and byte fields, with and without reuse of the output buffer.
-func BenchmarkQuotedTextFormatter(b *testing.B) {
+func BenchmarkFormatter_TextQuoting(b *testing.B) {
 	long := strings.Repeat("upstream request failed: connection reset by peer; ", 8)
 
 	for _, tc := range []struct {
