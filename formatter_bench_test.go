@@ -110,60 +110,103 @@ var errorFields = logrus.Fields{
 	"baz": fmt.Errorf("qux"),
 }
 
-func BenchmarkZeroTextFormatter(b *testing.B) {
-	doBenchmark(b, &logrus.TextFormatter{DisableColors: true}, logrus.Fields{})
-}
-
-func BenchmarkOneStringTextFormatter(b *testing.B) {
-	doBenchmark(b, &logrus.TextFormatter{DisableColors: true}, logrus.Fields{"foo": "bar"})
-}
-
-func BenchmarkOneNumericTextFormatter(b *testing.B) {
-	doBenchmark(b, &logrus.TextFormatter{DisableColors: true}, logrus.Fields{"i": int(42)})
-}
-
-func BenchmarkOneBoolTextFormatter(b *testing.B) {
-	doBenchmark(b, &logrus.TextFormatter{DisableColors: true}, logrus.Fields{"t": true})
-}
-
-func BenchmarkNumericTextFormatter(b *testing.B) {
-	doBenchmark(b, &logrus.TextFormatter{DisableColors: true}, numericFields)
-}
-
-func BenchmarkBoolTextFormatter(b *testing.B) {
-	doBenchmark(b, &logrus.TextFormatter{DisableColors: true}, boolFields)
-}
-
-func BenchmarkStringerTextFormatter(b *testing.B) {
-	doBenchmark(b, &logrus.TextFormatter{DisableColors: true}, stringerFields)
-}
-
-func BenchmarkCustomFormatterTextFormatter(b *testing.B) {
-	doBenchmark(b, &logrus.TextFormatter{DisableColors: true}, formatterFields)
-}
-
-func BenchmarkStructTextFormatter(b *testing.B) {
-	doBenchmark(b, &logrus.TextFormatter{DisableColors: true}, structFields)
-}
-
-func BenchmarkErrorTextFormatter(b *testing.B) {
-	doBenchmark(b, &logrus.TextFormatter{DisableColors: true}, errorFields)
-}
-
-func BenchmarkSmallTextFormatter(b *testing.B) {
-	doBenchmark(b, &logrus.TextFormatter{DisableColors: true}, smallFields)
-}
-
-func BenchmarkLargeTextFormatter(b *testing.B) {
-	doBenchmark(b, &logrus.TextFormatter{DisableColors: true}, largeFields)
-}
-
-func BenchmarkSmallColoredTextFormatter(b *testing.B) {
-	doBenchmark(b, &logrus.TextFormatter{ForceColors: true}, smallFields)
-}
-
-func BenchmarkLargeColoredTextFormatter(b *testing.B) {
-	doBenchmark(b, &logrus.TextFormatter{ForceColors: true}, largeFields)
+func BenchmarkFormatter(b *testing.B) {
+	for _, tc := range []struct {
+		name      string
+		formatter logrus.Formatter
+		fields    logrus.Fields
+	}{
+		{
+			name:      "text/empty",
+			formatter: &logrus.TextFormatter{DisableColors: true},
+			fields:    logrus.Fields{},
+		},
+		{
+			name:      "text/one_string",
+			formatter: &logrus.TextFormatter{DisableColors: true},
+			fields:    logrus.Fields{"foo": "bar"},
+		},
+		{
+			name:      "text/one_numeric",
+			formatter: &logrus.TextFormatter{DisableColors: true},
+			fields:    logrus.Fields{"i": int(42)},
+		},
+		{
+			name:      "text/one_bool",
+			formatter: &logrus.TextFormatter{DisableColors: true},
+			fields:    logrus.Fields{"t": true},
+		},
+		{
+			name:      "text/numeric",
+			formatter: &logrus.TextFormatter{DisableColors: true},
+			fields:    numericFields,
+		},
+		{
+			name:      "text/bool",
+			formatter: &logrus.TextFormatter{DisableColors: true},
+			fields:    boolFields,
+		},
+		{
+			name:      "text/stringer",
+			formatter: &logrus.TextFormatter{DisableColors: true},
+			fields:    stringerFields,
+		},
+		{
+			name:      "text/custom_formatter",
+			formatter: &logrus.TextFormatter{DisableColors: true},
+			fields:    formatterFields,
+		},
+		{
+			name:      "text/struct",
+			formatter: &logrus.TextFormatter{DisableColors: true},
+			fields:    structFields,
+		},
+		{
+			name:      "text/error",
+			formatter: &logrus.TextFormatter{DisableColors: true},
+			fields:    errorFields,
+		},
+		{
+			name:      "text/small",
+			formatter: &logrus.TextFormatter{DisableColors: true},
+			fields:    smallFields,
+		},
+		{
+			name:      "text/large",
+			formatter: &logrus.TextFormatter{DisableColors: true},
+			fields:    largeFields,
+		},
+		{
+			name:      "text/colored/small",
+			formatter: &logrus.TextFormatter{ForceColors: true},
+			fields:    smallFields,
+		},
+		{
+			name:      "text/colored/large",
+			formatter: &logrus.TextFormatter{ForceColors: true},
+			fields:    largeFields,
+		},
+		{
+			name:      "json/small",
+			formatter: &logrus.JSONFormatter{},
+			fields:    smallFields,
+		},
+		{
+			name:      "json/large",
+			formatter: &logrus.JSONFormatter{},
+			fields:    largeFields,
+		},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			benchmarkFormat(b, tc.formatter, &logrus.Entry{
+				Time:    time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+				Level:   logrus.InfoLevel,
+				Message: "message",
+				Data:    tc.fields,
+				Logger:  logrus.New(),
+			})
+		})
+	}
 }
 
 // BenchmarkQuotedTextFormatter measures quoting overhead for messages
@@ -207,24 +250,6 @@ func BenchmarkQuotedTextFormatter(b *testing.B) {
 			}
 		})
 	}
-}
-
-func BenchmarkSmallJSONFormatter(b *testing.B) {
-	doBenchmark(b, &logrus.JSONFormatter{}, smallFields)
-}
-
-func BenchmarkLargeJSONFormatter(b *testing.B) {
-	doBenchmark(b, &logrus.JSONFormatter{}, largeFields)
-}
-
-func doBenchmark(b *testing.B, formatter logrus.Formatter, fields logrus.Fields) {
-	benchmarkFormat(b, formatter, &logrus.Entry{
-		Time:    time.Time{},
-		Level:   logrus.InfoLevel,
-		Message: "message",
-		Data:    fields,
-		Logger:  logrus.New(),
-	})
 }
 
 func benchmarkFormat(b *testing.B, formatter logrus.Formatter, entry *logrus.Entry) {
