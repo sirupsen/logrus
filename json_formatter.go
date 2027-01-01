@@ -89,7 +89,7 @@ func (f *JSONFormatter) Format(entry *Entry) ([]byte, error) {
 	}
 
 	hasCaller := caller != nil
-	prefixFieldClashes(data, f.FieldMap, hasCaller, f.DisableTimestamp)
+	data = prefixFieldClashes(data, f.FieldMap, hasCaller, f.DisableTimestamp, false)
 
 	timestampFormat := f.TimestampFormat
 	if timestampFormat == "" {

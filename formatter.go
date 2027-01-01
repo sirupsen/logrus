@@ -1,6 +1,9 @@
 package logrus
 
-import "time"
+import (
+	"maps"
+	"time"
+)
 
 const (
 	// defaultTimestampFormat is the layout used to format entry timestamps
@@ -55,9 +58,13 @@ type Formatter interface {
 // Reserved field names honor FieldMap and remain reserved even if their
 // built-in values are not emitted, except for the timestamp field when
 // disableTimestamp is true and caller fields when reportCaller is false.
-func prefixFieldClashes(data Fields, fieldMap FieldMap, reportCaller, disableTimestamp bool) {
+//
+// If copyOnWrite is true, data is cloned before the first modification.
+// Otherwise, conflicting fields are renamed in place. The original map
+// is returned unchanged if no fields conflict.
+func prefixFieldClashes(data Fields, fieldMap FieldMap, reportCaller, disableTimestamp, copyOnWrite bool) Fields {
 	if len(data) == 0 {
-		return
+		return data
 	}
 
 	prefix := func(key string) {
@@ -65,6 +72,11 @@ func prefixFieldClashes(data Fields, fieldMap FieldMap, reportCaller, disableTim
 		if !ok {
 			return
 		}
+		if copyOnWrite {
+			data = maps.Clone(data)
+			copyOnWrite = false
+		}
+
 		// The caller may have supplied both "level" and "fields.level".
 		dest := key
 		for {
@@ -89,4 +101,5 @@ func prefixFieldClashes(data Fields, fieldMap FieldMap, reportCaller, disableTim
 		prefix(fieldMap.resolve(FieldKeyFunc))
 		prefix(fieldMap.resolve(FieldKeyFile))
 	}
+	return data
 }
