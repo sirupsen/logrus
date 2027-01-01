@@ -163,9 +163,14 @@ func (f *TextFormatter) Format(entry *Entry) ([]byte, error) {
 		b = new(bytes.Buffer)
 	}
 
+	// Estimate the output size to avoid repeated buffer growth.
+	// Colored output requires additional space for message padding
+	// and ANSI escape sequences.
 	if isColored {
+		b.Grow(max(44, len(entry.Message)) + 32 + len(keys)*24)
 		f.printColored(b, entry, keys, data)
 	} else {
+		b.Grow(len(entry.Message) + 32 + len(keys)*16)
 		f.printPlain(b, entry, keys, data)
 	}
 
