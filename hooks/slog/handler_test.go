@@ -474,3 +474,38 @@ func TestHandler_PreservesRecordCaller(t *testing.T) {
 	assert.Equal(t, want.File, entry.Caller.File)
 	assert.Equal(t, want.Line, entry.Caller.Line)
 }
+
+// TestHandler_ReportCallerWithoutAddSource verifies that enabling
+// ReportCaller on the Logrus logger reports the slog call site, not the
+// handler itself, even when AddSource is not set.
+func TestHandler_ReportCallerWithoutAddSource(t *testing.T) {
+	if runtime.Compiler == "tinygo" {
+		t.Skip("TinyGo does not support runtime.Caller")
+	}
+
+	logger, hook := test.NewNullLogger()
+	logger.SetReportCaller(true)
+
+	s := slog.New(lslog.NewHandler(logger, nil))
+	s.Info("hello")
+
+	entry := hook.LastEntry()
+	require.NotNil(t, entry)
+	require.NotNil(t, entry.Caller)
+	assert.Contains(t, entry.Caller.Function, "TestHandler_ReportCallerWithoutAddSource")
+	assert.True(t, strings.HasSuffix(entry.Caller.File, "handler_test.go"),
+		"caller file: got %q, want suffix handler_test.go", entry.Caller.File)
+}
+
+// TestHandler_NoCallerByDefault verifies that no caller is attached when
+// neither AddSource nor ReportCaller is enabled.
+func TestHandler_NoCallerByDefault(t *testing.T) {
+	logger, hook := test.NewNullLogger()
+
+	s := slog.New(lslog.NewHandler(logger, nil))
+	s.Info("hello")
+
+	entry := hook.LastEntry()
+	require.NotNil(t, entry)
+	assert.Nil(t, entry.Caller)
+}

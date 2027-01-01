@@ -15,7 +15,8 @@ import (
 // A zero HandlerOptions consists entirely of default values.
 type HandlerOptions struct {
 	// AddSource causes the handler to include the source code position
-	// of the log statement in the Logrus entry.
+	// of the log statement in the Logrus entry. The source position is
+	// also included when ReportCaller is enabled on the Logrus logger.
 	AddSource bool
 
 	// LevelMapper maps slog levels to Logrus levels. If nil, the default
@@ -102,9 +103,11 @@ func (h *Handler) Handle(ctx context.Context, record slog.Record) error {
 		Context: ctx,
 	}
 
-	if h.opts.AddSource && record.PC != 0 {
+	if (h.opts.AddSource || h.logger.ReportCallerEnabled()) && record.PC != 0 {
 		// Preserve the caller selected by slog instead of rediscovering it
-		// through Logrus's caller stack filtering.
+		// through Logrus's caller stack filtering, which would otherwise
+		// report this handler as the caller when ReportCaller is enabled
+		// on the logger but AddSource is not set.
 		//
 		// Record.PC is a return PC; resolve it with CallersFrames.
 		frame, _ := runtime.CallersFrames([]uintptr{record.PC}).Next()
