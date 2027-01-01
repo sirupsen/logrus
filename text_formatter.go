@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 var baseTimestamp = time.Now()
@@ -162,9 +163,14 @@ func (f *TextFormatter) Format(entry *Entry) ([]byte, error) {
 		b = new(bytes.Buffer)
 	}
 
+	// Estimate the output size to avoid repeated buffer growth.
+	// Colored output requires additional space for message padding
+	// and ANSI escape sequences.
 	if isColored {
+		b.Grow(max(44, len(entry.Message)) + 32 + len(keys)*24)
 		f.printColored(b, entry, keys, data)
 	} else {
+		b.Grow(len(entry.Message) + 32 + len(keys)*16)
 		f.printPlain(b, entry, keys, data)
 	}
 
@@ -239,9 +245,9 @@ func (f *TextFormatter) printPlain(b *bytes.Buffer, entry *Entry, keys []string,
 			f.appendString(b, entry.Message)
 		case key == f.FieldMap.resolve(FieldKeyLogrusError):
 			f.appendString(b, entry.err)
-		case key == f.FieldMap.resolve(FieldKeyFunc) && hasCaller:
+		case hasCaller && key == f.FieldMap.resolve(FieldKeyFunc):
 			f.appendString(b, funcVal)
-		case key == f.FieldMap.resolve(FieldKeyFile) && hasCaller:
+		case hasCaller && key == f.FieldMap.resolve(FieldKeyFile):
 			f.appendString(b, fileVal)
 		default:
 			f.appendValue(b, data[key])
@@ -256,40 +262,66 @@ func (f *TextFormatter) printColored(b *bytes.Buffer, entry *Entry, keys []strin
 	// the behavior of logrus text_formatter the same as the stdlib log package
 	message := strings.TrimSuffix(entry.Message, "\n")
 
-	var callerText string
-	if caller := entry.Caller; caller != nil {
-		var funcVal, fileVal string
-		if f.CallerPrettyfier != nil {
-			funcVal, fileVal = f.CallerPrettyfier(caller)
-		} else {
-			if caller.Function != "" {
-				funcVal = caller.Function + "()"
-			}
-			fileVal = caller.File + ":" + strconv.FormatInt(int64(caller.Line), 10)
-		}
+	b.WriteString(levelPrefix(entry.Level, f.DisableLevelTruncation, f.PadLevelText))
 
-		if fileVal == "" {
-			callerText = funcVal
-		} else if funcVal == "" {
-			callerText = fileVal
-		} else {
-			callerText = fileVal + " " + funcVal
-		}
-	}
-
-	levelText := levelPrefix(entry.Level, f.DisableLevelTruncation, f.PadLevelText)
 	switch {
 	case f.DisableTimestamp:
-		_, _ = fmt.Fprintf(b, "%s%s %-44s ", levelText, callerText, message)
 	case !f.FullTimestamp:
-		_, _ = fmt.Fprintf(b, "%s[%04d]%s %-44s ", levelText, int(entry.Time.Sub(baseTimestamp)/time.Second), callerText, message)
+		b.WriteByte('[')
+		elapsed := int64(int(entry.Time.Sub(baseTimestamp) / time.Second))
+		var scratch [20]byte
+		buf := strconv.AppendInt(scratch[:0], elapsed, 10)
+
+		// Match the sign-aware zero padding of fmt's %04d.
+		width := 4
+		if elapsed < 0 {
+			b.WriteByte('-')
+			buf = buf[1:]
+			width--
+		}
+		for i := len(buf); i < width; i++ {
+			b.WriteByte('0')
+		}
+		b.Write(buf)
+		b.WriteByte(']')
 	default:
 		timestampFormat := f.TimestampFormat
 		if timestampFormat == "" {
 			timestampFormat = defaultTimestampFormat
 		}
-		_, _ = fmt.Fprintf(b, "%s[%s]%s %-44s ", levelText, entry.Time.Format(timestampFormat), callerText, message)
+		b.WriteByte('[')
+		b.Write(entry.Time.AppendFormat(b.AvailableBuffer(), timestampFormat))
+		b.WriteByte(']')
 	}
+
+	if caller := entry.Caller; caller != nil {
+		if f.CallerPrettyfier != nil {
+			funcVal, fileVal := f.CallerPrettyfier(caller)
+			b.WriteString(fileVal)
+			if fileVal != "" && funcVal != "" {
+				b.WriteByte(' ')
+			}
+			b.WriteString(funcVal)
+		} else {
+			b.WriteString(caller.File)
+			b.WriteByte(':')
+			b.Write(strconv.AppendInt(b.AvailableBuffer(), int64(caller.Line), 10))
+			if caller.Function != "" {
+				b.WriteByte(' ')
+				b.WriteString(caller.Function)
+				b.WriteString("()")
+			}
+		}
+	}
+
+	b.WriteByte(' ')
+	b.WriteString(message)
+
+	// Match the rune-based padding of fmt's %-44s.
+	for i := utf8.RuneCountInString(message); i < 44; i++ {
+		b.WriteByte(' ')
+	}
+	b.WriteByte(' ')
 
 	if !f.DisableSorting {
 		if f.SortingFunc == nil {
