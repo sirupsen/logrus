@@ -267,13 +267,29 @@ func TestTextFormatterTimestamp(t *testing.T) {
 	t.Run("relative", func(t *testing.T) {
 		f := &TextFormatter{ForceColors: true}
 
-		b, err := f.Format(&Entry{
-			Level:   InfoLevel,
-			Time:    baseTimestamp.Add(42 * time.Second),
-			Message: "test",
-		})
-		require.NoError(t, err)
-		assert.Equal(t, "\x1b[36mINFO\x1b[0m[0042]"+fmt.Sprintf(" %-44s \n", "test"), string(b))
+		for _, tc := range []struct {
+			elapsed time.Duration
+			want    string
+		}{
+			{elapsed: 0, want: "0000"},
+			{elapsed: 42 * time.Second, want: "0042"},
+			{elapsed: 9999 * time.Second, want: "9999"},
+			{elapsed: 10000 * time.Second, want: "10000"},
+			{elapsed: -42 * time.Second, want: "-042"},
+			{elapsed: -999 * time.Second, want: "-999"},
+			{elapsed: -1000 * time.Second, want: "-1000"},
+		} {
+			t.Run(tc.elapsed.String(), func(t *testing.T) {
+				b, err := f.Format(&Entry{
+					Level:   InfoLevel,
+					Time:    baseTimestamp.Add(tc.elapsed),
+					Message: "test",
+				})
+				require.NoError(t, err)
+				assert.Equal(t, "\x1b[36mINFO\x1b[0m["+tc.want+"]"+
+					fmt.Sprintf(" %-44s \n", "test"), string(b))
+			})
+		}
 	})
 }
 
@@ -861,34 +877,61 @@ func TestTextFormatterCustomFormatter(t *testing.T) {
 	}
 }
 
-// TestTextFormatterQuotedValuesBufferCapacity verifies that quoting and escaping produce
-// identical output regardless of the available buffer capacity.
+// TestTextFormatterQuotedValuesBufferCapacity verifies that formatting,
+// quoting, and escaping produce identical output regardless of the
+// available buffer capacity.
 func TestTextFormatterQuotedValuesBufferCapacity(t *testing.T) {
-	f := TextFormatter{DisableColors: true, DisableTimestamp: true}
+	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	caller := &runtime.Frame{
+		Function: "pkg.Fn",
+		File:     "f.go",
+		Line:     10,
+	}
 
-	for _, value := range []string{
-		"short value",
-		strings.Repeat("line\t\"\xff\n", 30),
-	} {
-		want := "level=info msg=" + strconv.Quote(value) + " detail=" + strconv.Quote(value) + "\n"
-
-		for _, size := range []int{0, 256, len(want)} {
-			for _, field := range []any{value, []byte(value), errors.New(value)} {
-				t.Run(fmt.Sprintf("%T/len=%d/cap=%d", field, len(value), size), func(t *testing.T) {
-					var buf bytes.Buffer
-					buf.Grow(size)
-
-					out, err := f.Format(&Entry{
-						Level:   InfoLevel,
-						Message: value,
-						Buffer:  &buf,
-						Data:    Fields{"detail": field},
-					})
-					require.NoError(t, err)
-					assert.Equal(t, want, string(out))
-				})
+	for _, colored := range []bool{false, true} {
+		t.Run(fmt.Sprintf("colored=%t", colored), func(t *testing.T) {
+			f := &TextFormatter{
+				ForceColors:   colored,
+				DisableColors: !colored,
+				FullTimestamp: true,
 			}
-		}
+
+			for _, value := range []string{
+				"short value",
+				strings.Repeat("line\t\"\xff\n", 30),
+			} {
+				want := `time="2026-01-02T03:04:05Z" level=info msg=` +
+					strconv.Quote(value) +
+					` func=pkg.Fn file="f.go:10" detail=` +
+					strconv.Quote(value) + "\n"
+
+				if colored {
+					want = "\x1b[36mINFO\x1b[0m[2026-01-02T03:04:05Z]f.go:10 pkg.Fn()" +
+						fmt.Sprintf(" %-44s ", strings.TrimSuffix(value, "\n")) +
+						" \x1b[36mdetail\x1b[0m=" + strconv.Quote(value) + "\n"
+				}
+
+				for _, size := range []int{0, 256, len(want)} {
+					for _, field := range []any{value, []byte(value), errors.New(value)} {
+						t.Run(fmt.Sprintf("%T/len=%d/cap=%d", field, len(value), size), func(t *testing.T) {
+							var buf bytes.Buffer
+							buf.Grow(size)
+
+							out, err := f.Format(&Entry{
+								Level:   InfoLevel,
+								Time:    ts,
+								Message: value,
+								Caller:  caller,
+								Buffer:  &buf,
+								Data:    Fields{"detail": field},
+							})
+							require.NoError(t, err)
+							assert.Equal(t, want, string(out))
+						})
+					}
+				}
+			}
+		})
 	}
 }
 
@@ -959,6 +1002,39 @@ func TestTextFormatterLevelText(t *testing.T) {
 					assert.Contains(t, string(b), "m"+variant.want+"\x1b[0m")
 				})
 			}
+		})
+	}
+}
+
+// TestTextFormatterMessagePadding verifies that colored messages are
+// padded to a minimum width of 44 runes, rather than bytes.
+func TestTextFormatterMessagePadding(t *testing.T) {
+	f := &TextFormatter{
+		ForceColors:      true,
+		DisableTimestamp: true,
+	}
+
+	for _, tc := range []struct {
+		doc     string
+		message string
+	}{
+		{doc: "empty"},
+		{doc: "short", message: "test"},
+		{doc: "exact width", message: strings.Repeat("a", 44)},
+		{doc: "long", message: strings.Repeat("a", 45)},
+		{doc: "unicode", message: "héllo 🐳🦭🐙"},
+		{doc: "unicode exact width", message: strings.Repeat("é", 44)},
+		{doc: "unicode long", message: strings.Repeat("é", 45)},
+		{doc: "invalid UTF-8", message: "hello\xffworld"},
+	} {
+		t.Run(tc.doc, func(t *testing.T) {
+			b, err := f.Format(&Entry{
+				Level:   InfoLevel,
+				Message: tc.message,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, "\x1b[36mINFO\x1b[0m"+
+				fmt.Sprintf(" %-44s \n", tc.message), string(b))
 		})
 	}
 }
