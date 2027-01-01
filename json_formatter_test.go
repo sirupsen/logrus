@@ -308,6 +308,43 @@ func TestJSONFormatterCallerFieldClashes(t *testing.T) {
 				"fields.@file": "remapped userfile",
 			},
 		},
+		{
+			doc: "prefixed keys",
+			formatter: logrus.JSONFormatter{
+				DisableTimestamp: true,
+			},
+			fields: logrus.Fields{
+				"level":        "user level",
+				"fields.level": "existing level",
+			},
+			want: map[string]any{
+				"msg":                 "oh hai",
+				"level":               "info",
+				"fields.level":        "existing level",
+				"fields.fields.level": "user level",
+			},
+		},
+		{
+			doc: "nested prefixed keys",
+			formatter: logrus.JSONFormatter{
+				DisableTimestamp: true,
+				FieldMap: logrus.FieldMap{
+					logrus.FieldKeyLevel: "@level",
+				},
+			},
+			fields: logrus.Fields{
+				"@level":               "user level",
+				"fields.@level":        "existing level",
+				"fields.fields.@level": "nested level",
+			},
+			want: map[string]any{
+				"msg":                         "oh hai",
+				"@level":                      "info",
+				"fields.@level":               "existing level",
+				"fields.fields.@level":        "nested level",
+				"fields.fields.fields.@level": "user level",
+			},
+		},
 	}
 
 	for _, tc := range tests {

@@ -464,6 +464,40 @@ func TestTextFormatterCallerFieldClashes(t *testing.T) {
 				" \x1b[36mfile\x1b[0m=userfile" +
 				" \x1b[36mfunc\x1b[0m=userfunc",
 		},
+		{
+			doc: "prefixed keys",
+			fields: Fields{
+				"level":        "user level",
+				"fields.level": "existing level",
+			},
+			wantPlain: `level=info msg="oh hai"` +
+				` fields.fields.level="user level"` +
+				` fields.level="existing level"`,
+			wantColored: "\x1b[36mINFO\x1b[0m" +
+				fmt.Sprintf(" %-44s ", "oh hai") +
+				" \x1b[36mfields.fields.level\x1b[0m=\"user level\"" +
+				" \x1b[36mfields.level\x1b[0m=\"existing level\"",
+		},
+		{
+			doc: "nested prefixed keys",
+			fieldMap: FieldMap{
+				FieldKeyLevel: "@level",
+			},
+			fields: Fields{
+				"@level":               "user level",
+				"fields.@level":        "existing level",
+				"fields.fields.@level": "nested level",
+			},
+			wantPlain: `@level=info msg="oh hai"` +
+				` fields.@level="existing level"` +
+				` fields.fields.@level="nested level"` +
+				` fields.fields.fields.@level="user level"`,
+			wantColored: "\x1b[36mINFO\x1b[0m" +
+				fmt.Sprintf(" %-44s ", "oh hai") +
+				" \x1b[36mfields.@level\x1b[0m=\"existing level\"" +
+				" \x1b[36mfields.fields.@level\x1b[0m=\"nested level\"" +
+				" \x1b[36mfields.fields.fields.@level\x1b[0m=\"user level\"",
+		},
 	}
 
 	for _, tc := range tests {
