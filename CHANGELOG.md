@@ -22,6 +22,8 @@ Changed:
 
   * Reduce allocations when formatting field values without a dedicated
     fast path in `TextFormatter`.
+  * Reduce allocations when formatting built-in fields in non-colored
+    `TextFormatter` output.
 
 ## 1.10.2
 
