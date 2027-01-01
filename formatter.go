@@ -42,6 +42,7 @@ type Formatter interface {
 
 // prefixFieldClashes prefixes user fields that conflict with reserved
 // field names to prevent them from being overwritten by built-in fields.
+// The "fields." prefix is applied repeatedly until an unused key is found.
 //
 // For example:
 //
@@ -55,43 +56,33 @@ type Formatter interface {
 // built-in values are not emitted, except for the timestamp field when
 // disableTimestamp is true and caller fields when reportCaller is false.
 func prefixFieldClashes(data Fields, fieldMap FieldMap, reportCaller, disableTimestamp bool) {
-	if !disableTimestamp {
-		timeKey := fieldMap.resolve(FieldKeyTime)
-		if t, ok := data[timeKey]; ok {
-			data["fields."+timeKey] = t
-			delete(data, timeKey)
+	prefix := func(key string) {
+		value, ok := data[key]
+		if !ok {
+			return
 		}
+		// The caller may have supplied both "level" and "fields.level".
+		dest := key
+		for {
+			dest = "fields." + dest
+			if _, exists := data[dest]; !exists {
+				break
+			}
+		}
+		data[dest] = value
+		delete(data, key)
 	}
 
-	msgKey := fieldMap.resolve(FieldKeyMsg)
-	if m, ok := data[msgKey]; ok {
-		data["fields."+msgKey] = m
-		delete(data, msgKey)
+	if !disableTimestamp {
+		prefix(fieldMap.resolve(FieldKeyTime))
 	}
-
-	levelKey := fieldMap.resolve(FieldKeyLevel)
-	if l, ok := data[levelKey]; ok {
-		data["fields."+levelKey] = l
-		delete(data, levelKey)
-	}
-
-	logrusErrKey := fieldMap.resolve(FieldKeyLogrusError)
-	if l, ok := data[logrusErrKey]; ok {
-		data["fields."+logrusErrKey] = l
-		delete(data, logrusErrKey)
-	}
+	prefix(fieldMap.resolve(FieldKeyMsg))
+	prefix(fieldMap.resolve(FieldKeyLevel))
+	prefix(fieldMap.resolve(FieldKeyLogrusError))
 
 	// If reportCaller is not set, 'func' and 'file' will not conflict.
 	if reportCaller {
-		funcKey := fieldMap.resolve(FieldKeyFunc)
-		if l, ok := data[funcKey]; ok {
-			data["fields."+funcKey] = l
-			delete(data, funcKey)
-		}
-		fileKey := fieldMap.resolve(FieldKeyFile)
-		if l, ok := data[fileKey]; ok {
-			data["fields."+fileKey] = l
-			delete(data, fileKey)
-		}
+		prefix(fieldMap.resolve(FieldKeyFunc))
+		prefix(fieldMap.resolve(FieldKeyFile))
 	}
 }

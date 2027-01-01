@@ -13,6 +13,8 @@ Fixes:
   * Preserve user-provided timestamp fields in `JSONFormatter` and
     `TextFormatter` when `DisableTimestamp` is set, including timestamp
     fields remapped through `FieldMap`.
+  * Preserve existing prefixed fields in `JSONFormatter` and `TextFormatter`
+    when field names conflict.
   * Prevent `JSONFormatter` from panicking when logging errors whose
     `Error` method panics, including errors with nil pointer receivers.
 
@@ -20,6 +22,8 @@ Changed:
 
   * Reduce allocations when formatting field values without a dedicated
     fast path in `TextFormatter`.
+  * Reduce allocations when formatting built-in fields in non-colored
+    `TextFormatter` output.
 
 ## 1.10.2
 
