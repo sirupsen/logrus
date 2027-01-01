@@ -18,43 +18,50 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// TestTextFormatterFieldMap verifies that built-in fields can be renamed
+// without changing their values or retaining their original keys.
 func TestTextFormatterFieldMap(t *testing.T) {
-	formatter := &TextFormatter{
-		DisableColors: true,
-		FieldMap: FieldMap{
-			FieldKeyMsg:   "message",
-			FieldKeyLevel: "somelevel",
-			FieldKeyTime:  "timeywimey",
-		},
-	}
-
+	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	entry := &Entry{
-		Message: "oh hi",
-		Level:   WarnLevel,
-		Time:    time.Date(1981, time.February, 24, 4, 28, 3, 100, time.UTC),
-		Data: Fields{
-			"field1":     "f1",
-			"message":    "messagefield",
-			"somelevel":  "levelfield",
-			"timeywimey": "timeywimeyfield",
+		Message: "oh hai",
+		Level:   InfoLevel,
+		Time:    ts,
+	}
+
+	tests := []struct {
+		doc      string
+		fieldMap FieldMap
+		want     string
+	}{
+		{
+			doc:      "message",
+			fieldMap: FieldMap{FieldKeyMsg: "message"},
+			want:     `time="2026-01-02T03:04:05Z" level=info message="oh hai"`,
+		},
+		{
+			doc:      "level",
+			fieldMap: FieldMap{FieldKeyLevel: "somelevel"},
+			want:     `time="2026-01-02T03:04:05Z" somelevel=info msg="oh hai"`,
+		},
+		{
+			doc:      "timestamp",
+			fieldMap: FieldMap{FieldKeyTime: "timeywimey"},
+			want:     `timeywimey="2026-01-02T03:04:05Z" level=info msg="oh hai"`,
 		},
 	}
 
-	b, err := formatter.Format(entry)
-	if err != nil {
-		t.Fatal("Unable to format entry: ", err)
-	}
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			f := &TextFormatter{
+				DisableColors: true,
+				FieldMap:      tc.fieldMap,
+			}
 
-	assert.Equal(t,
-		`timeywimey="1981-02-24T04:28:03Z" `+
-			`somelevel=warning `+
-			`message="oh hi" `+
-			`field1=f1 `+
-			`fields.message=messagefield `+
-			`fields.somelevel=levelfield `+
-			`fields.timeywimey=timeywimeyfield`+"\n",
-		string(b),
-		"Formatted output doesn't respect FieldMap")
+			b, err := f.Format(entry)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want+"\n", string(b))
+		})
+	}
 }
 
 // TestTextFormatterFieldClashes verifies that user fields conflicting with
@@ -188,19 +195,16 @@ func TestTextFormatterFieldClashes(t *testing.T) {
 	}
 }
 
-// TestTextFormatterTimestamp verifies timestamp formatting, suppression,
-// and collisions with user fields in both plain and colored output.
+// TestTextFormatterTimestamp verifies timestamp formatting and suppression
+// in both plain and colored output.
 func TestTextFormatterTimestamp(t *testing.T) {
 	ts := time.Date(2026, 1, 2, 3, 4, 5, 123456789, time.UTC)
 
 	tests := []struct {
-		doc       string
-		format    string
-		disable   bool
-		fieldMap  FieldMap
-		fields    Fields
-		want      string
-		wantField string
+		doc     string
+		format  string
+		disable bool
+		want    string
 	}{
 		{
 			doc:  "default",
@@ -220,32 +224,6 @@ func TestTextFormatterTimestamp(t *testing.T) {
 			doc:     "disabled",
 			disable: true,
 		},
-		{
-			doc:       "timestamp collision",
-			fields:    Fields{"time": "user time"},
-			want:      "2026-01-02T03:04:05Z",
-			wantField: "fields.time",
-		},
-		{
-			doc:       "timestamp disabled with user field",
-			disable:   true,
-			fields:    Fields{"time": "user time"},
-			wantField: "time",
-		},
-		{
-			doc:       "remapped timestamp collision",
-			fieldMap:  FieldMap{FieldKeyTime: "@timestamp"},
-			fields:    Fields{"@timestamp": "user time"},
-			want:      "2026-01-02T03:04:05Z",
-			wantField: "fields.@timestamp",
-		},
-		{
-			doc:       "remapped timestamp disabled with user field",
-			disable:   true,
-			fieldMap:  FieldMap{FieldKeyTime: "@timestamp"},
-			fields:    Fields{"@timestamp": "user time"},
-			wantField: "@timestamp",
-		},
 	}
 
 	for _, tc := range tests {
@@ -258,13 +236,12 @@ func TestTextFormatterTimestamp(t *testing.T) {
 						DisableTimestamp: tc.disable,
 						FullTimestamp:    true,
 						TimestampFormat:  tc.format,
-						FieldMap:         tc.fieldMap,
 					}
+
 					b, err := f.Format(&Entry{
 						Level:   InfoLevel,
 						Time:    ts,
 						Message: "test",
-						Data:    tc.fields,
 					})
 					require.NoError(t, err)
 
@@ -274,17 +251,11 @@ func TestTextFormatterTimestamp(t *testing.T) {
 							want += "[" + tc.want + "]"
 						}
 						want += fmt.Sprintf(" %-44s ", "test")
-						if tc.wantField != "" {
-							want += fmt.Sprintf(" \x1b[36m%s\x1b[0m=\"user time\"", tc.wantField)
-						}
 						assert.Equal(t, want+"\n", string(b))
 					} else {
 						want := "level=info msg=test"
 						if !tc.disable {
-							want = tc.fieldMap.resolve(FieldKeyTime) + "=" + strconv.Quote(tc.want) + " " + want
-						}
-						if tc.wantField != "" {
-							want += " " + tc.wantField + `="user time"`
+							want = "time=" + strconv.Quote(tc.want) + " " + want
 						}
 						assert.Equal(t, want+"\n", string(b))
 					}
