@@ -979,6 +979,39 @@ func TestTextFormatterLevelText(t *testing.T) {
 	}
 }
 
+// TestTextFormatterMessagePadding verifies that colored messages are
+// padded to a minimum width of 44 runes, rather than bytes.
+func TestTextFormatterMessagePadding(t *testing.T) {
+	f := &TextFormatter{
+		ForceColors:      true,
+		DisableTimestamp: true,
+	}
+
+	for _, tc := range []struct {
+		doc     string
+		message string
+	}{
+		{doc: "empty"},
+		{doc: "short", message: "test"},
+		{doc: "exact width", message: strings.Repeat("a", 44)},
+		{doc: "long", message: strings.Repeat("a", 45)},
+		{doc: "unicode", message: "héllo 🐳🦭🐙"},
+		{doc: "unicode exact width", message: strings.Repeat("é", 44)},
+		{doc: "unicode long", message: strings.Repeat("é", 45)},
+		{doc: "invalid UTF-8", message: "hello\xffworld"},
+	} {
+		t.Run(tc.doc, func(t *testing.T) {
+			b, err := f.Format(&Entry{
+				Level:   InfoLevel,
+				Message: tc.message,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, "\x1b[36mINFO\x1b[0m"+
+				fmt.Sprintf(" %-44s \n", tc.message), string(b))
+		})
+	}
+}
+
 // TestTextFormatterNewlineBehavior verifies that colored formatting trims
 // exactly one trailing newline to avoid adding an extra newline, consistent
 // with the standard library log package.
