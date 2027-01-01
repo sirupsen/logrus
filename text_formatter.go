@@ -153,7 +153,13 @@ func (f *TextFormatter) Format(entry *Entry) ([]byte, error) {
 	caller := entry.Caller
 	hasCaller := caller != nil
 	prefixFieldClashes(data, f.FieldMap, hasCaller, f.DisableTimestamp)
-	keys := make([]string, 0, len(data))
+
+	// Use stack-backed storage for small entries to avoid a heap allocation.
+	var scratch [16]string
+	keys := scratch[:0]
+	if len(data) > len(scratch) {
+		keys = make([]string, 0, len(data))
+	}
 	for k := range data {
 		keys = append(keys, k)
 	}
@@ -181,7 +187,13 @@ func (f *TextFormatter) printPlain(b *bytes.Buffer, entry *Entry, keys []string,
 	caller := entry.Caller
 	hasCaller := caller != nil
 
-	fixedKeys := make([]string, 0, len(keys)+defaultFields)
+	// Use stack-backed storage for small entries, including built-in fields.
+	var scratch [16]string
+	fixedKeys := scratch[:0]
+	if len(keys)+defaultFields > len(scratch) {
+		fixedKeys = make([]string, 0, len(keys)+defaultFields)
+	}
+
 	if !f.DisableTimestamp {
 		fixedKeys = append(fixedKeys, f.FieldMap.resolve(FieldKeyTime))
 	}
@@ -218,7 +230,15 @@ func (f *TextFormatter) printPlain(b *bytes.Buffer, entry *Entry, keys []string,
 			fixedKeys = append(fixedKeys, keys...)
 		} else {
 			fixedKeys = append(fixedKeys, keys...)
-			f.SortingFunc(fixedKeys)
+
+			// Pass a copy to the callback, which may retain the slice.
+			// This prevents the original backing array from escaping to the heap.
+			//
+			// TODO: Build the key slice directly on the heap when using a custom
+			// sorting function to avoid the additional allocation and copying.
+			sorted := slices.Clone(fixedKeys)
+			f.SortingFunc(sorted)
+			copy(fixedKeys, sorted)
 		}
 	} else {
 		fixedKeys = append(fixedKeys, keys...)
@@ -327,7 +347,14 @@ func (f *TextFormatter) printColored(b *bytes.Buffer, entry *Entry, keys []strin
 		if f.SortingFunc == nil {
 			slices.Sort(keys)
 		} else {
-			f.SortingFunc(keys)
+			// Pass a copy to the callback, which may retain the slice.
+			// This prevents the original backing array from escaping to the heap.
+			//
+			// TODO: Build the key slice directly on the heap when using a custom
+			// sorting function to avoid the additional allocation and copying.
+			sorted := slices.Clone(keys)
+			f.SortingFunc(sorted)
+			copy(keys, sorted)
 		}
 	}
 
