@@ -375,92 +375,124 @@ func TestTextFormatterCaller(t *testing.T) {
 	}
 }
 
-// A user field that clashes with a reserved key is renamed to "fields.<key>", so
-// that the reserved key emitted by the formatter is never shadowed. That holds
-// for "time", "msg", "level" and "logrus_error"; "func" and "file" must behave
-// the same way when the caller is reported, otherwise the reserved key is
-// emitted twice.
+// TestTextFormatterCallerFieldClashes verifies that user fields conflicting with
+// caller fields are prefixed when caller information is available, even
+// if [TextFormatter.CallerPrettyfier] suppresses the built-in fields.
+// Without caller information, user fields retain their original keys.
 func TestTextFormatterCallerFieldClashes(t *testing.T) {
-	newEntry := func(data Fields) *Entry {
-		return &Entry{
-			Logger:  New(),
-			Message: "hello",
-			Level:   InfoLevel,
-			Caller:  &runtime.Frame{Function: "pkg.Fn", File: "f.go", Line: 10},
-			Data:    data,
-		}
+	caller := &runtime.Frame{
+		Function: "pkg.Fn",
+		File:     "f.go",
+		Line:     10,
 	}
 
-	t.Run("reserved func and file keys are not emitted twice", func(t *testing.T) {
-		f := &TextFormatter{DisableTimestamp: true, DisableColors: true}
+	tests := []struct {
+		doc         string
+		caller      *runtime.Frame
+		fieldMap    FieldMap
+		prettyfier  func(*runtime.Frame) (string, string)
+		fields      Fields
+		wantPlain   string
+		wantColored string
+	}{
+		{
+			// Regression test for https://github.com/sirupsen/logrus/issues/852.
+			doc: "without caller",
+			fields: Fields{
+				"func": "userfunc",
+				"file": "userfile",
+			},
+			wantPlain: `level=info msg="oh hai" file=userfile func=userfunc`,
+			wantColored: "\x1b[36mINFO\x1b[0m" +
+				fmt.Sprintf(" %-44s ", "oh hai") +
+				" \x1b[36mfile\x1b[0m=userfile" +
+				" \x1b[36mfunc\x1b[0m=userfunc",
+		},
+		{
+			doc:    "with caller",
+			caller: caller,
+			fields: Fields{
+				"func": "userfunc",
+				"file": "userfile",
+			},
+			wantPlain: `level=info msg="oh hai" func=pkg.Fn file="f.go:10"` +
+				` fields.file=userfile fields.func=userfunc`,
+			wantColored: "\x1b[36mINFO\x1b[0mf.go:10 pkg.Fn()" +
+				fmt.Sprintf(" %-44s ", "oh hai") +
+				" \x1b[36mfields.file\x1b[0m=userfile" +
+				" \x1b[36mfields.func\x1b[0m=userfunc",
+		},
+		{
+			// Suppressing caller fields through CallerPrettyfier must not
+			// cause conflicting user fields to reappear under reserved keys.
+			doc:    "caller suppressed",
+			caller: caller,
+			prettyfier: func(*runtime.Frame) (string, string) {
+				return "", ""
+			},
+			fields: Fields{
+				"func": "userfunc",
+				"file": "userfile",
+			},
+			wantPlain: `level=info msg="oh hai" fields.file=userfile fields.func=userfunc`,
+			wantColored: "\x1b[36mINFO\x1b[0m" +
+				fmt.Sprintf(" %-44s ", "oh hai") +
+				" \x1b[36mfields.file\x1b[0m=userfile" +
+				" \x1b[36mfields.func\x1b[0m=userfunc",
+		},
+		{
+			doc:    "remapped caller keys",
+			caller: caller,
+			fieldMap: FieldMap{
+				FieldKeyFunc: "@func",
+				FieldKeyFile: "@file",
+			},
+			fields: Fields{
+				"func":  "userfunc",
+				"file":  "userfile",
+				"@func": "remapped userfunc",
+				"@file": "remapped userfile",
+			},
+			wantPlain: `level=info msg="oh hai" @func=pkg.Fn @file="f.go:10"` +
+				` fields.@file="remapped userfile"` +
+				` fields.@func="remapped userfunc"` +
+				` file=userfile func=userfunc`,
+			wantColored: "\x1b[36mINFO\x1b[0mf.go:10 pkg.Fn()" +
+				fmt.Sprintf(" %-44s ", "oh hai") +
+				" \x1b[36mfields.@file\x1b[0m=\"remapped userfile\"" +
+				" \x1b[36mfields.@func\x1b[0m=\"remapped userfunc\"" +
+				" \x1b[36mfile\x1b[0m=userfile" +
+				" \x1b[36mfunc\x1b[0m=userfunc",
+		},
+	}
 
-		b, err := f.Format(newEntry(Fields{"func": "userfunc", "file": "userfile"}))
-		require.NoError(t, err)
+	for _, tc := range tests {
+		t.Run(tc.doc, func(t *testing.T) {
+			for _, colored := range []bool{false, true} {
+				t.Run(fmt.Sprintf("colored=%t", colored), func(t *testing.T) {
+					f := &TextFormatter{
+						ForceColors:      colored,
+						DisableColors:    !colored,
+						DisableTimestamp: true,
+						FieldMap:         tc.fieldMap,
+						CallerPrettyfier: tc.prettyfier,
+					}
 
-		assert.Equal(t,
-			`level=info msg=hello func=pkg.Fn file="f.go:10" fields.file=userfile fields.func=userfunc`+"\n",
-			string(b),
-			"clashing func/file fields must be moved to fields.func/fields.file, not duplicated")
-	})
+					b, err := f.Format(&Entry{
+						Message: "oh hai",
+						Level:   InfoLevel,
+						Caller:  tc.caller,
+						Data:    tc.fields,
+					})
+					require.NoError(t, err)
 
-	t.Run("clashing FieldMap keys are not emitted twice", func(t *testing.T) {
-		f := &TextFormatter{
-			DisableTimestamp: true,
-			DisableColors:    true,
-			FieldMap:         FieldMap{FieldKeyFunc: "@caller", FieldKeyFile: "@location"},
-		}
-
-		b, err := f.Format(newEntry(Fields{"@caller": "userfunc", "@location": "userfile"}))
-		require.NoError(t, err)
-
-		assert.Equal(t,
-			`level=info msg=hello @caller=pkg.Fn @location="f.go:10" fields.@caller=userfunc fields.@location=userfile`+"\n",
-			string(b),
-			"clashing FieldMap keys must be moved to fields.*, not duplicated")
-	})
-
-	// CallerPrettyfier documents that returning an empty string removes the
-	// corresponding key. A clashing user field must not resurrect it.
-	t.Run("caller prettyfier can still remove the keys", func(t *testing.T) {
-		f := &TextFormatter{
-			DisableTimestamp: true,
-			DisableColors:    true,
-			CallerPrettyfier: func(*runtime.Frame) (string, string) { return "", "" },
-		}
-
-		b, err := f.Format(newEntry(Fields{"func": "userfunc", "file": "userfile"}))
-		require.NoError(t, err)
-
-		assert.Equal(t,
-			`level=info msg=hello fields.file=userfile fields.func=userfunc`+"\n",
-			string(b),
-			"keys removed by CallerPrettyfier must not be emitted with empty values")
-	})
-}
-
-// TestTextFormatterCallerFieldsWithoutCaller verifies that user-supplied
-// caller fields are preserved when caller information is absent.
-//
-// Regression test for https://github.com/sirupsen/logrus/issues/852.
-func TestTextFormatterCallerFieldsWithoutCaller(t *testing.T) {
-	for _, colored := range []bool{false, true} {
-		t.Run(fmt.Sprintf("colored=%t", colored), func(t *testing.T) {
-			f := &TextFormatter{
-				ForceColors:      colored,
-				DisableColors:    !colored,
-				DisableTimestamp: true,
+					want := tc.wantPlain
+					if colored {
+						want = tc.wantColored
+					}
+					assert.Equal(t, want+"\n", string(b))
+				})
 			}
-			b, err := f.Format(&Entry{
-				Level:   InfoLevel,
-				Message: "test",
-				Data: Fields{
-					"func": "userfunc",
-					"file": "userfile",
-				},
-			})
-			require.NoError(t, err)
-			assert.Contains(t, string(b), "userfunc")
-			assert.Contains(t, string(b), "userfile")
 		})
 	}
 }
