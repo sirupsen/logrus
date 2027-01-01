@@ -239,9 +239,9 @@ func (f *TextFormatter) printPlain(b *bytes.Buffer, entry *Entry, keys []string,
 			f.appendString(b, entry.Message)
 		case key == f.FieldMap.resolve(FieldKeyLogrusError):
 			f.appendString(b, entry.err)
-		case key == f.FieldMap.resolve(FieldKeyFunc) && hasCaller:
+		case hasCaller && key == f.FieldMap.resolve(FieldKeyFunc):
 			f.appendString(b, funcVal)
-		case key == f.FieldMap.resolve(FieldKeyFile) && hasCaller:
+		case hasCaller && key == f.FieldMap.resolve(FieldKeyFile):
 			f.appendString(b, fileVal)
 		default:
 			f.appendValue(b, data[key])
