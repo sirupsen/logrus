@@ -3,7 +3,6 @@ package logrus
 import (
 	"bytes"
 	"fmt"
-	"maps"
 	"os"
 	"reflect"
 	"runtime"
@@ -146,13 +145,11 @@ func (f *TextFormatter) isColored(isTerminal bool) bool {
 
 // Format renders a single log entry
 func (f *TextFormatter) Format(entry *Entry) ([]byte, error) {
-	data := make(Fields, len(entry.Data))
-	maps.Copy(data, entry.Data)
 	isColored := f.isColored(f.isTerminal(entry))
 
 	caller := entry.Caller
 	hasCaller := caller != nil
-	prefixFieldClashes(data, f.FieldMap, hasCaller, f.DisableTimestamp)
+	data := prefixFieldClashes(entry.Data, f.FieldMap, hasCaller, f.DisableTimestamp, true)
 
 	// Use stack-backed storage for small entries to avoid a heap allocation.
 	var scratch [16]string
