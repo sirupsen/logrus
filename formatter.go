@@ -56,6 +56,10 @@ type Formatter interface {
 // built-in values are not emitted, except for the timestamp field when
 // disableTimestamp is true and caller fields when reportCaller is false.
 func prefixFieldClashes(data Fields, fieldMap FieldMap, reportCaller, disableTimestamp bool) {
+	if len(data) == 0 {
+		return
+	}
+
 	prefix := func(key string) {
 		value, ok := data[key]
 		if !ok {
