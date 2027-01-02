@@ -244,43 +244,43 @@ func TestWriterSplitsOversizedLines(t *testing.T) {
 
 	tests := []struct {
 		doc    string
-		prefix string
-		suffix string
+		writes []string
+		want   []string
 	}{
 		{
 			doc:    "ASCII",
-			prefix: strings.Repeat("A", chunkSize),
-			suffix: strings.Repeat("B", 100),
+			writes: []string{strings.Repeat("A", chunkSize) + strings.Repeat("B", 100) + "\n"},
+			want:   []string{strings.Repeat("A", chunkSize), strings.Repeat("B", 100)},
 		},
 		{
 			doc:    "two-byte rune",
-			prefix: strings.Repeat("A", chunkSize-1),
-			suffix: "é" + strings.Repeat("B", 100),
+			writes: []string{strings.Repeat("A", chunkSize-1) + "é" + strings.Repeat("B", 100) + "\n"},
+			want:   []string{strings.Repeat("A", chunkSize-1), "é" + strings.Repeat("B", 100)},
 		},
 		{
 			doc:    "three-byte rune",
-			prefix: strings.Repeat("A", chunkSize-2),
-			suffix: "€" + strings.Repeat("B", 100),
+			writes: []string{strings.Repeat("A", chunkSize-2) + "€" + strings.Repeat("B", 100) + "\n"},
+			want:   []string{strings.Repeat("A", chunkSize-2), "€" + strings.Repeat("B", 100)},
 		},
 		{
 			doc:    "four-byte rune",
-			prefix: strings.Repeat("A", chunkSize-3),
-			suffix: "😀" + strings.Repeat("B", 100),
+			writes: []string{strings.Repeat("A", chunkSize-3) + "😀" + strings.Repeat("B", 100) + "\n"},
+			want:   []string{strings.Repeat("A", chunkSize-3), "😀" + strings.Repeat("B", 100)},
 		},
 		{
 			doc:    "rune ends at boundary",
-			prefix: strings.Repeat("A", chunkSize-4) + "😀",
-			suffix: strings.Repeat("B", 100),
+			writes: []string{strings.Repeat("A", chunkSize-4) + "😀" + strings.Repeat("B", 100) + "\n"},
+			want:   []string{strings.Repeat("A", chunkSize-4) + "😀", strings.Repeat("B", 100)},
 		},
 		{
 			doc:    "invalid byte at boundary",
-			prefix: strings.Repeat("A", chunkSize-1) + "\xff",
-			suffix: strings.Repeat("B", 100),
+			writes: []string{strings.Repeat("A", chunkSize-1) + "\xff" + strings.Repeat("B", 100) + "\n"},
+			want:   []string{strings.Repeat("A", chunkSize-1) + "\xff", strings.Repeat("B", 100)},
 		},
 		{
 			doc:    "stray continuation bytes at boundary",
-			prefix: strings.Repeat("A", chunkSize-4) + "\x80\x80\x80\x80",
-			suffix: strings.Repeat("B", 100),
+			writes: []string{strings.Repeat("A", chunkSize-4) + "\x80\x80\x80\x80" + strings.Repeat("B", 100) + "\n"},
+			want:   []string{strings.Repeat("A", chunkSize-4) + "\x80\x80\x80\x80", strings.Repeat("B", 100)},
 		},
 	}
 
@@ -297,17 +297,26 @@ func TestWriterSplitsOversizedLines(t *testing.T) {
 			}
 			logger.SetOutput(buf)
 			writer := logger.Writer()
+			defer func() { _ = writer.Close() }()
 
-			line := tc.prefix + tc.suffix + "\n"
-			n, err := writer.Write([]byte(line))
+			for _, part := range tc.writes {
+				n, err := io.WriteString(writer, part)
+				require.NoError(t, err)
+				assert.Equal(t, len(part), n)
+			}
+			_, err := io.WriteString(writer, "done\n")
 			require.NoError(t, err)
-			assert.Equal(t, len(line), n)
-			require.NoError(t, writer.Close())
 
-			want := "level=info msg=" + tc.prefix + "\n" + "level=info msg=" + tc.suffix + "\n"
+			var want string
+			for _, msg := range tc.want {
+				want += "level=info msg=" + msg + "\n"
+			}
+			want += "level=info msg=done\n"
+
 			require.Eventually(t, func() bool {
-				return strings.Count(buf.String(), "\n") >= 2
+				return strings.HasSuffix(buf.String(), "level=info msg=done\n")
 			}, 5*time.Second, 10*time.Millisecond)
+			require.NoError(t, writer.Close())
 
 			// Avoid assert.Equal because its string diff cannot handle lines exceeding bufio.MaxScanTokenSize.
 			//
