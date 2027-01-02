@@ -224,6 +224,11 @@ func TestTextFormatterTimestamp(t *testing.T) {
 			want:   "Fri Jan  2 03:04:05 2026",
 		},
 		{
+			doc:    "long custom format",
+			format: strings.Repeat("15:04:05 ", 8),
+			want:   strings.Repeat("03:04:05 ", 8),
+		},
+		{
 			doc:     "disabled",
 			disable: true,
 		},

@@ -255,7 +255,8 @@ func (f *TextFormatter) printPlain(b *bytes.Buffer, entry *Entry, keys []string,
 			if format == "" {
 				format = defaultTimestampFormat
 			}
-			f.appendString(b, entry.Time.Format(format))
+			var timestamp [64]byte
+			f.appendBytes(b, entry.Time.AppendFormat(timestamp[:0], format))
 		case key == f.FieldMap.resolve(FieldKeyLevel):
 			f.appendString(b, entry.Level.String())
 		case key == f.FieldMap.resolve(FieldKeyMsg):
