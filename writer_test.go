@@ -282,6 +282,42 @@ func TestWriterSplitsOversizedLines(t *testing.T) {
 			writes: []string{strings.Repeat("A", chunkSize-4) + "\x80\x80\x80\x80" + strings.Repeat("B", 100) + "\n"},
 			want:   []string{strings.Repeat("A", chunkSize-4) + "\x80\x80\x80\x80", strings.Repeat("B", 100)},
 		},
+		{
+			// Regression test for https://github.com/sirupsen/logrus/pull/1681.
+			doc:    "newline at boundary",
+			writes: []string{strings.Repeat("A", chunkSize) + "\n"},
+			want:   []string{strings.Repeat("A", chunkSize)},
+		},
+		{
+			doc:    "CRLF at boundary",
+			writes: []string{strings.Repeat("A", chunkSize) + "\r\n"},
+			want:   []string{strings.Repeat("A", chunkSize)},
+		},
+		{
+			doc:    "rune ends at boundary before newline",
+			writes: []string{strings.Repeat("A", chunkSize-4) + "😀\n"},
+			want:   []string{strings.Repeat("A", chunkSize-4) + "😀"},
+		},
+		{
+			doc:    "split CRLF at boundary",
+			writes: []string{strings.Repeat("A", chunkSize), "\r", "\n"},
+			want:   []string{strings.Repeat("A", chunkSize)},
+		},
+		{
+			doc:    "blank line after chunk",
+			writes: []string{strings.Repeat("A", chunkSize) + "\n\n"},
+			want:   []string{strings.Repeat("A", chunkSize), ""},
+		},
+		{
+			doc:    "blank line after partial chunk",
+			writes: []string{strings.Repeat("A", chunkSize) + "end\n\n"},
+			want:   []string{strings.Repeat("A", chunkSize), "end", ""},
+		},
+		{
+			doc:    "ordinary blank lines",
+			writes: []string{"\n\r\n"},
+			want:   []string{"", ""},
+		},
 	}
 
 	for _, tc := range tests {
@@ -309,7 +345,11 @@ func TestWriterSplitsOversizedLines(t *testing.T) {
 
 			var want string
 			for _, msg := range tc.want {
-				want += "level=info msg=" + msg + "\n"
+				if msg == "" {
+					want += "level=info\n"
+				} else {
+					want += "level=info msg=" + msg + "\n"
+				}
 			}
 			want += "level=info msg=done\n"
 

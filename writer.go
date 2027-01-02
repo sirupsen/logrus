@@ -71,9 +71,19 @@ func (entry *Entry) writerScanner(reader *io.PipeReader, printFunc func(args ...
 
 	// Define a split function to split the input into chunks of up to 64KB
 	chunkSize := bufio.MaxScanTokenSize // 64KB
+
+	var oversized bool // We're in the middle of splitting an oversized line.
 	splitFunc := func(data []byte, atEOF bool) (int, []byte, error) {
 		advance, token, err := bufio.ScanLines(data, atEOF)
 		if advance != 0 || token != nil || err != nil {
+			// Skip leftover newline.
+			skip := oversized && advance > 0 && len(token) == 0
+			oversized = false
+			if skip {
+				// Process any remaining buffered data before reading again.
+				nextAdvance, nextToken, nextErr := bufio.ScanLines(data[advance:], atEOF)
+				return advance + nextAdvance, nextToken, nextErr
+			}
 			return advance, token, err
 		}
 
@@ -89,6 +99,7 @@ func (entry *Entry) writerScanner(reader *io.PipeReader, printFunc func(args ...
 					break
 				}
 			}
+			oversized = true
 			return end, data[:end], nil
 		}
 
