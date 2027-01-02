@@ -272,6 +272,7 @@ func BenchmarkFormatter(b *testing.B) {
 				Message: "message",
 				Data:    tc.fields,
 				Logger:  logrus.New(),
+				Buffer:  &bytes.Buffer{},
 			})
 		})
 	}

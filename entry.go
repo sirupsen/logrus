@@ -349,7 +349,6 @@ func (entry *Entry) log(level Level, panicAfter bool, msg string) {
 	buffer.Reset()
 	newEntry.Buffer = buffer
 	newEntry.write()
-	newEntry.Buffer = nil
 
 	// Panic here so the panic value contains the fully populated entry without
 	// requiring log to return it to the caller.
