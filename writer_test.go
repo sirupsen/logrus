@@ -317,6 +317,48 @@ func TestWriterSplitsOversizedLines(t *testing.T) {
 	}
 }
 
+// A line ending immediately after a full chunk terminates that chunk. Only
+// subsequent line endings should produce empty entries.
+func TestWriterChunkTerminator(t *testing.T) {
+	chunk := strings.Repeat("x", bufio.MaxScanTokenSize)
+	for _, tc := range []struct {
+		name   string
+		writes []string
+		want   []int
+	}{
+		{"LF", []string{chunk + "\n"}, []int{len(chunk)}},
+		{"split CRLF", []string{chunk, "\r", "\n"}, []int{len(chunk)}},
+		{"two chunks and a blank line", []string{chunk, chunk, "\n\n"}, []int{len(chunk), len(chunk), 0}},
+		{"partial final chunk", []string{chunk, "end\n\n"}, []int{len(chunk), 3, 0}},
+		{"ordinary blank lines", []string{"\n\r\n"}, []int{0, 0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logger, hook := test.NewNullLogger()
+			writer := logger.Writer()
+			defer func() { _ = writer.Close() }()
+			for _, part := range tc.writes {
+				_, err := io.WriteString(writer, part)
+				require.NoError(t, err)
+			}
+			// Wait for a sentinel, not a transient entry count: Writer is asynchronous.
+			_, err := io.WriteString(writer, "done\n")
+			require.NoError(t, err)
+			require.NoError(t, writer.Close())
+			require.Eventually(t, func() bool {
+				last := hook.LastEntry()
+				return last != nil && last.Message == "done"
+			}, 5*time.Second, 10*time.Millisecond)
+
+			entries := hook.AllEntries()
+			lengths := make([]int, len(entries)-1)
+			for i := range lengths {
+				lengths[i] = len(entries[i].Message)
+			}
+			assert.Equal(t, tc.want, lengths)
+		})
+	}
+}
+
 // TestWriterFatalGoexit verifies that the pipe is closed when a custom
 // ExitFunc terminates the scanner goroutine using [runtime.Goexit].
 //

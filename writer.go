@@ -98,8 +98,16 @@ func (entry *Entry) writerScanner(reader *io.PipeReader, printFunc func(args ...
 	// Use the custom split function to split the input
 	scanner.Split(splitFunc)
 
-	// Scan the input and write it to the logger using the specified print function
+	// A full chunk leaves no room for its line ending in the scanner buffer.
+	// If ScanLines returns an empty token next, it terminates the chunk, not
+	// a new blank line. Consume only that first terminator.
+	var fullChunk bool
 	for scanner.Scan() {
+		if fullChunk && len(scanner.Bytes()) == 0 {
+			fullChunk = false
+			continue
+		}
+		fullChunk = len(scanner.Bytes()) == chunkSize
 		printFunc(strings.TrimRight(scanner.Text(), "\r\n"))
 	}
 
